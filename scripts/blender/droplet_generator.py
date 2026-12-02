@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Droplet Generator",
     "author": "AVU",
-    "version": (1, 0, 0),
+    "version": (1, 1, 0),
     "blender": (3, 0, 0),
     "location": "View3D > Sidebar (N) > Droplets",
     "description": "Scatter realistic water droplets over a mesh surface",
@@ -14,11 +14,111 @@ import random
 
 import bmesh
 import bpy
-from bpy.props import (BoolProperty, FloatProperty, IntProperty,
-                       PointerProperty)
+from bpy.props import (BoolProperty, EnumProperty, FloatProperty,
+                       FloatVectorProperty, IntProperty, PointerProperty)
 from mathutils import Matrix, Quaternion, Vector
 
 MATERIAL_NAME = "Droplet_Water"
+
+
+# ----------------------------------------------------------------------------
+# Material
+# ----------------------------------------------------------------------------
+PRESETS = {
+    "WATER": dict(ior=1.333, roughness=0.0, transmission=1.0,
+                  tint=(1.0, 1.0, 1.0), absorption=0.0),
+    "DEW": dict(ior=1.333, roughness=0.03, transmission=1.0,
+                tint=(0.95, 1.0, 1.0), absorption=0.0),
+    "OIL": dict(ior=1.47, roughness=0.02, transmission=1.0,
+                tint=(1.0, 0.72, 0.15), absorption=12.0),
+    "SYRUP": dict(ior=1.50, roughness=0.0, transmission=1.0,
+                  tint=(0.9, 0.45, 0.08), absorption=8.0),
+}
+_lock = False  # stops preset/value callbacks from triggering each other
+
+
+def build_material(p, name=MATERIAL_NAME):
+    """Create or rebuild the droplet material from the current settings."""
+    mat = bpy.data.materials.get(name) or bpy.data.materials.new(name)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    out.location = (400, 0)
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    bsdf.location = (100, 0)
+    nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+
+    def setv(names, value):
+        for n in names:
+            if n in bsdf.inputs:
+                bsdf.inputs[n].default_value = value
+                return
+
+    setv(["Base Color"], (*p.tint, 1.0))
+    setv(["Roughness"], p.roughness)
+    setv(["IOR"], p.ior)
+    setv(["Transmission Weight", "Transmission"], p.transmission)  # 4.x / 3.x
+    setv(["Specular IOR Level", "Specular"], 0.5)
+
+    # Colour absorption through the droplet's volume (Cycles)
+    if p.absorption > 0.0:
+        vol = nt.nodes.new("ShaderNodeVolumeAbsorption")
+        vol.location = (100, -300)
+        vol.inputs["Color"].default_value = (*p.tint, 1.0)
+        vol.inputs["Density"].default_value = p.absorption
+        nt.links.new(vol.outputs["Volume"], out.inputs["Volume"])
+
+    # EEVEE refraction setup (3.x/4.0 and 4.2+ property names)
+    if p.eevee_setup:
+        if hasattr(mat, "use_screen_refraction"):
+            mat.use_screen_refraction = True
+        if hasattr(mat, "blend_method"):
+            try:
+                mat.blend_method = "BLEND"
+            except TypeError:
+                pass
+        if hasattr(mat, "use_raytrace_refraction"):
+            mat.use_raytrace_refraction = True
+        if hasattr(mat, "surface_render_method"):
+            mat.surface_render_method = "BLENDED"
+    return mat
+
+
+def _refresh_material(p):
+    if bpy.data.materials.get(MATERIAL_NAME):
+        build_material(p)
+
+
+def update_values(self, context):
+    global _lock
+    if _lock:
+        return
+    _lock = True
+    try:
+        if self.preset != "CUSTOM":
+            self.preset = "CUSTOM"
+    finally:
+        _lock = False
+    _refresh_material(self)
+
+
+def update_preset(self, context):
+    global _lock
+    if _lock or self.preset not in PRESETS:
+        return
+    _lock = True
+    try:
+        for k, v in PRESETS[self.preset].items():
+            setattr(self, k, v)
+    finally:
+        _lock = False
+    _refresh_material(self)
+
+
+def update_eevee(self, context):
+    _refresh_material(self)
 
 
 # ----------------------------------------------------------------------------
@@ -53,33 +153,37 @@ class DropletProps(bpy.types.PropertyGroup):
     plane_size: FloatProperty(
         name="Plane Size", default=2.0, min=0.01, unit='LENGTH',
         description="Area used when no mesh is selected")
-    add_material: BoolProperty(name="Water Material", default=True)
+    add_material: BoolProperty(
+        name="Assign Material", default=True,
+        description="Assign the droplet material when generating")
+    preset: EnumProperty(
+        name="Preset", default="WATER", update=update_preset,
+        items=[("WATER", "Water", "Clear water"),
+               ("DEW", "Morning Dew", "Water with a slight surface haze"),
+               ("OIL", "Oil", "Amber oil with colour absorption"),
+               ("SYRUP", "Syrup", "Thick, deep amber liquid"),
+               ("CUSTOM", "Custom", "Your own values")])
+    tint: FloatVectorProperty(
+        name="Tint", subtype='COLOR', size=3, min=0.0, max=1.0,
+        default=(1.0, 1.0, 1.0), update=update_values)
+    ior: FloatProperty(name="IOR", default=1.333, min=1.0, max=2.5,
+                       update=update_values)
+    roughness: FloatProperty(name="Roughness", default=0.0, min=0.0, max=1.0,
+                             update=update_values)
+    transmission: FloatProperty(name="Transmission", default=1.0, min=0.0,
+                                max=1.0, update=update_values)
+    absorption: FloatProperty(
+        name="Absorption", default=0.0, min=0.0, max=100.0,
+        description="Colour density inside the droplet (Cycles volume)",
+        update=update_values)
+    eevee_setup: BoolProperty(
+        name="EEVEE Refraction", default=True, update=update_eevee,
+        description="Enable refraction settings so droplets look clear in EEVEE")
 
 
 # ----------------------------------------------------------------------------
 # Helpers
 # ----------------------------------------------------------------------------
-def get_water_material():
-    mat = bpy.data.materials.get(MATERIAL_NAME)
-    if mat:
-        return mat
-    mat = bpy.data.materials.new(MATERIAL_NAME)
-    mat.use_nodes = True
-    bsdf = mat.node_tree.nodes.get("Principled BSDF")
-    if bsdf:
-        def setv(names, value):
-            for n in names:
-                if n in bsdf.inputs:
-                    bsdf.inputs[n].default_value = value
-                    return
-        setv(["Base Color"], (1, 1, 1, 1))
-        setv(["Roughness"], 0.0)
-        setv(["IOR"], 1.333)
-        setv(["Transmission Weight", "Transmission"], 1.0)  # 4.x / 3.x
-        setv(["Specular IOR Level", "Specular"], 0.5)
-    return mat
-
-
 def surface_candidates(context, props, rng, n):
     """Return list of (world_position, world_normal) random surface samples."""
     obj = context.active_object
@@ -205,7 +309,7 @@ class DROPLETS_OT_generate(bpy.types.Operator):
         obj = bpy.data.objects.new("Droplets", me)
         context.collection.objects.link(obj)
         if p.add_material:
-            me.materials.append(get_water_material())
+            me.materials.append(build_material(p))
 
         for o in context.selected_objects:
             o.select_set(False)
@@ -213,6 +317,27 @@ class DROPLETS_OT_generate(bpy.types.Operator):
         context.view_layer.objects.active = obj
 
         self.report({'INFO'}, f"Created {placed} droplets")
+        return {'FINISHED'}
+
+
+class DROPLETS_OT_apply_material(bpy.types.Operator):
+    bl_idname = "droplets.apply_material"
+    bl_label = "Apply to Selected"
+    bl_description = "Build the droplet material and assign it to selected meshes"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        mat = build_material(context.scene.droplet_props)
+        n = 0
+        for o in context.selected_objects:
+            if o.type == 'MESH':
+                o.data.materials.clear()
+                o.data.materials.append(mat)
+                n += 1
+        if n == 0:
+            self.report({'WARNING'}, "Select a mesh object first")
+            return {'CANCELLED'}
+        self.report({'INFO'}, f"Material applied to {n} object(s)")
         return {'FINISHED'}
 
 
@@ -256,12 +381,35 @@ class DROPLETS_PT_panel(bpy.types.Panel):
         box.prop(p, "segments")
 
         layout.prop(p, "spacing")
-        layout.prop(p, "add_material")
         layout.operator("droplets.generate", icon='MATFLUID')
 
 
+class DROPLETS_PT_material(bpy.types.Panel):
+    bl_label = "Material"
+    bl_idname = "DROPLETS_PT_material"
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category = "Droplets"
+    bl_parent_id = "DROPLETS_PT_panel"
+
+    def draw(self, context):
+        layout = self.layout
+        p = context.scene.droplet_props
+        layout.prop(p, "add_material")
+        layout.prop(p, "preset")
+        col = layout.column(align=True)
+        col.prop(p, "tint")
+        col.prop(p, "ior")
+        col.prop(p, "roughness")
+        col.prop(p, "transmission")
+        col.prop(p, "absorption")
+        layout.prop(p, "eevee_setup")
+        layout.operator("droplets.apply_material", icon='MATERIAL')
+
+
 # ----------------------------------------------------------------------------
-classes = (DropletProps, DROPLETS_OT_generate, DROPLETS_PT_panel)
+classes = (DropletProps, DROPLETS_OT_generate, DROPLETS_OT_apply_material,
+           DROPLETS_PT_panel, DROPLETS_PT_material)
 
 
 def register():
