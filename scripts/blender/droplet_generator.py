@@ -20,6 +20,11 @@ from mathutils import Matrix, Quaternion, Vector
 
 MATERIAL_NAME = "Droplet_Water"
 
+# Shape limits.  A droplet is a unit sphere scaled to the semi-axes
+# (r * stretch, r, r * height); these keep every axis within reach of a sphere.
+HEIGHT_MIN, HEIGHT_MAX = 0.5, 1.25   # flatten / elongate along the normal
+MAX_ASPECT = 3.0                     # longest axis / shortest axis, any droplet
+
 
 # ----------------------------------------------------------------------------
 # Material
@@ -135,8 +140,9 @@ class DropletProps(bpy.types.PropertyGroup):
         name="Small Bias", default=2.0, min=1.0, max=6.0,
         description="Higher values give many small droplets and few large ones")
     height: FloatProperty(
-        name="Height", default=0.6, min=0.1, max=1.5,
-        description="Droplet height relative to its radius (1 = full sphere)")
+        name="Height", default=1.0, min=HEIGHT_MIN, max=HEIGHT_MAX,
+        description="Droplet height relative to its radius "
+                    "(1 = round sphere, lower = flatter)")
     embed: FloatProperty(
         name="Embed", default=0.5, min=0.0, max=1.0,
         description="How deep the droplet sinks into the surface")
@@ -144,8 +150,10 @@ class DropletProps(bpy.types.PropertyGroup):
         name="Spacing", default=0.9, min=0.0, max=1.5,
         description="Overlap control. 1 = touching, below 1 = overlap allowed")
     streak: FloatProperty(
-        name="Streak", default=1.0, min=1.0, max=4.0,
-        description="Stretch bigger droplets downward, as if running (1 = off)")
+        name="Streak", default=1.0, min=1.0, max=MAX_ASPECT,
+        description="Stretch bigger droplets downward, as if running "
+                    "(1 = off). Limited so no droplet is more than "
+                    "3x longer than it is thick")
     streak_jitter: FloatProperty(
         name="Streak Jitter", default=0.3, min=0.0, max=3.14,
         description="Random rotation of the streak direction (radians)")
@@ -234,6 +242,19 @@ def surface_candidates(context, props, rng, n):
             out.append((Vector((rng.uniform(-half, half),
                                 rng.uniform(-half, half), 0.0)), up))
     return out
+
+
+def droplet_axes(r, max_radius, height, streak, u):
+    """Semi-axes (along flow, across flow, along normal) of one droplet.
+
+    `u` is the droplet's random draw in [0, 1).  With the defaults the result
+    is (r, r, r): a sphere.  Height and streak are clamped so the longest axis
+    is never more than MAX_ASPECT times the shortest, and no axis is zero.
+    """
+    h = min(max(height, HEIGHT_MIN), HEIGHT_MAX)
+    stretch = 1.0 + (streak - 1.0) * u * (r / max_radius)
+    stretch = max(1.0, min(stretch, MAX_ASPECT * min(1.0, h)))
+    return r * stretch, r, r * h
 
 
 def flow_basis(n, rng, jitter):
@@ -346,9 +367,8 @@ class DROPLETS_OT_generate(bpy.types.Operator):
             t, b = flow_basis(n, rng, p.streak_jitter)
             rot = Matrix((t, b, n)).transposed().to_4x4()
 
-            size_factor = r / p.max_radius
-            stretch = 1.0 + (p.streak - 1.0) * rng.random() * size_factor
-            sx, sy, sz = r * stretch, r, r * p.height
+            sx, sy, sz = droplet_axes(r, p.max_radius, p.height, p.streak,
+                                      rng.random())
             scale = Matrix.Diagonal((sx, sy, sz, 1.0))
             center = pos + n * (sz * (1.0 - p.embed))
             m = Matrix.Translation(center) @ rot @ scale
