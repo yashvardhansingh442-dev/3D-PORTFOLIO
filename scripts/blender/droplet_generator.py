@@ -198,18 +198,33 @@ def surface_candidates(context, props, rng, n):
             tris = list(me.loop_triangles)
             if not tris:
                 return out
-            cum = list(itertools.accumulate(t.area for t in tris))
-            mw = obj.matrix_world
+            mw = ev.matrix_world
             nmat = mw.to_3x3().inverted_safe().transposed()
-            verts = me.vertices
-            for t in rng.choices(tris, cum_weights=cum, k=n):
-                a, b, c = (verts[i].co for i in t.vertices)
+            # Triangle areas must be measured in world space: local-space areas
+            # are wrong under non-uniform scale or shear.
+            world = [mw @ v.co for v in me.vertices]
+            corners = []
+            areas = []
+            for t in tris:
+                a, b, c = (world[i] for i in t.vertices)
+                area = 0.5 * (b - a).cross(c - a).length
+                if not (area > 0.0 and math.isfinite(area)):
+                    area = 0.0  # degenerate triangle: weight 0, never chosen
+                corners.append((a, b, c))
+                areas.append(area)
+            cum = list(itertools.accumulate(areas))
+            if cum[-1] <= 0.0:  # no usable surface at all
+                return out
+            for i in rng.choices(range(len(tris)), cum_weights=cum, k=n):
+                if areas[i] <= 0.0:
+                    continue
+                a, b, c = corners[i]
                 r1, r2 = rng.random(), rng.random()
                 if r1 + r2 > 1.0:
                     r1, r2 = 1.0 - r1, 1.0 - r2
                 p = a + r1 * (b - a) + r2 * (c - a)
-                nrm = (nmat @ t.normal).normalized()
-                out.append((mw @ p, nrm))
+                nrm = (nmat @ tris[i].normal).normalized()
+                out.append((p, nrm))
         finally:
             ev.to_mesh_clear()
     else:
@@ -237,6 +252,64 @@ def flow_basis(n, rng, jitter):
 
 
 # ----------------------------------------------------------------------------
+# Collision detection
+# ----------------------------------------------------------------------------
+CELL_MARGIN = 1e-5  # > float32 rounding error (about 3e-7) of the distance test
+
+
+class CollisionGrid:
+    """Spatial hash for the droplet overlap test.
+
+    Two droplets collide when  distance < (r1 + r2) * spacing.  With radii
+    capped at max_radius the largest distance at which any pair can collide is
+
+        max_dist = 2 * max_radius * spacing
+
+    Points closer than max_dist differ by at most `reach` cells along every
+    axis, where reach = ceil(spacing) (at least 1).  The cell size is set to
+    max_dist / reach, enlarged by CELL_MARGIN, so that reach * cell is always
+    >= max_dist.  The margin is needed because mathutils.Vector stores float32:
+    its subtraction/length can accept a pair a few 1e-7 (relative) farther
+    apart than the exact limit, and the grid must still find that pair.
+    All (2 * reach + 1)^3 cells around the candidate are therefore enough,
+    and never more than needed.  The exact distance test is unchanged.
+    """
+
+    def __init__(self, max_radius, spacing):
+        self.spacing = spacing
+        self.max_dist = 2.0 * max_radius * spacing
+        # spacing == 0 can never collide (distance < 0 is impossible)
+        self.enabled = self.max_dist > 0.0
+        self.cells = {}
+        if self.enabled:
+            self.reach = max(1, math.ceil(spacing))
+            self.cell = self.max_dist / self.reach * (1.0 + CELL_MARGIN)
+            self._offsets = range(-self.reach, self.reach + 1)
+
+    def _key(self, v):
+        c = self.cell
+        return (int(v.x // c), int(v.y // c), int(v.z // c))
+
+    def add(self, pos, r):
+        if self.enabled:
+            self.cells.setdefault(self._key(pos), []).append((pos, r))
+
+    def collides(self, pos, r):
+        if not self.enabled:
+            return False
+        kx, ky, kz = self._key(pos)
+        spacing = self.spacing
+        cells = self.cells
+        for dx in self._offsets:
+            for dy in self._offsets:
+                for dz in self._offsets:
+                    for q, rq in cells.get((kx + dx, ky + dy, kz + dz), ()):
+                        if (pos - q).length < (r + rq) * spacing:
+                            return True
+        return False
+
+
+# ----------------------------------------------------------------------------
 # Operator
 # ----------------------------------------------------------------------------
 class DROPLETS_OT_generate(bpy.types.Operator):
@@ -257,21 +330,7 @@ class DROPLETS_OT_generate(bpy.types.Operator):
             self.report({'ERROR'}, "Could not sample the surface")
             return {'CANCELLED'}
 
-        cell = p.max_radius * 2.0
-        grid = {}
-
-        def key(v):
-            return (int(v.x // cell), int(v.y // cell), int(v.z // cell))
-
-        def collides(pos, r):
-            kx, ky, kz = key(pos)
-            for dx in (-1, 0, 1):
-                for dy in (-1, 0, 1):
-                    for dz in (-1, 0, 1):
-                        for q, rq in grid.get((kx + dx, ky + dy, kz + dz), ()):
-                            if (pos - q).length < (r + rq) * p.spacing:
-                                return True
-            return False
+        grid = CollisionGrid(p.max_radius, p.spacing)
 
         bm = bmesh.new()
         placed = 0
@@ -280,9 +339,9 @@ class DROPLETS_OT_generate(bpy.types.Operator):
                 break
             r = p.min_radius + (p.max_radius - p.min_radius) * \
                 rng.random() ** p.size_bias
-            if collides(pos, r):
+            if grid.collides(pos, r):
                 continue
-            grid.setdefault(key(pos), []).append((pos, r))
+            grid.add(pos, r)
 
             t, b = flow_basis(n, rng, p.streak_jitter)
             rot = Matrix((t, b, n)).transposed().to_4x4()
