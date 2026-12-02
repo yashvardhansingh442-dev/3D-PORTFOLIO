@@ -331,6 +331,129 @@ class CollisionGrid:
 
 
 # ----------------------------------------------------------------------------
+# Placement: batch sampling with retries
+# ----------------------------------------------------------------------------
+# The generator keeps sampling the surface in small batches until `count`
+# droplets are placed or it has good reason to stop.  Nothing here changes how
+# a position is sampled (surface_candidates) or tested (CollisionGrid).
+ATTEMPTS_PER_DROPLET = 50      # attempt budget = count * this ...
+MIN_ATTEMPT_BUDGET = 1000      # ... but never less than this
+MAX_ATTEMPT_BUDGET = 500_000   # ... and never more than this (bounds run time)
+STALL_LIMIT = 1000             # consecutive rejected positions = surface is full
+BATCH_MIN = 64                 # smallest / largest batch asked of the sampler;
+BATCH_MAX = 4096               # BATCH_MAX bounds the memory of the candidate list
+BATCH_HEADROOM = 1.25          # ask for 25 % more than the estimate needs
+MIN_ACCEPT_RATE = 0.02         # floor for the acceptance-rate estimate
+
+STOP_REACHED = "REACHED"         # requested count placed
+STOP_NO_SURFACE = "NO_SURFACE"   # sampler returned nothing (empty / degenerate)
+STOP_ATTEMPTS = "ATTEMPTS"       # attempt budget used up
+STOP_STALLED = "STALLED"         # STALL_LIMIT rejections in a row
+
+
+def attempt_budget(count):
+    """Maximum number of candidate positions tried for `count` droplets."""
+    return min(MAX_ATTEMPT_BUDGET,
+               max(MIN_ATTEMPT_BUDGET, count * ATTEMPTS_PER_DROPLET))
+
+
+def next_batch_size(remaining, accept_rate, attempts_left):
+    """How many candidates to sample next (deterministic, always >= 1).
+
+    Sized from the droplets still missing and the acceptance rate of the last
+    batch, then clamped so the candidate list stays small and the attempt
+    budget is never exceeded.
+    """
+    rate = max(accept_rate, MIN_ACCEPT_RATE)
+    size = math.ceil(remaining / rate * BATCH_HEADROOM)
+    size = max(BATCH_MIN, min(size, BATCH_MAX))
+    return max(1, min(size, attempts_left))
+
+
+class PlacementStats:
+    """Outcome of one placement run, filled in by place_droplets()."""
+
+    def __init__(self, requested):
+        self.requested = requested
+        self.placed = 0
+        self.attempts = 0      # candidate positions tried
+        self.batches = 0       # sampler calls
+        self.max_attempts = attempt_budget(requested)
+        self.stop = None       # one of the STOP_* values once finished
+
+    @property
+    def reached(self):
+        return self.placed >= self.requested
+
+
+def place_droplets(sample, rng, p, grid, stats):
+    """Generator: yield (position, normal, radius) of each accepted droplet.
+
+    `sample(n)` returns up to n (position, normal) candidates.  Candidates are
+    requested in batches; every one consumes one attempt, whether or not it is
+    accepted.  The run ends when the requested count is placed, the sampler
+    has nothing to give, the attempt budget is spent, or STALL_LIMIT candidates
+    in a row were rejected.  The reason is left in `stats.stop`.
+
+    Everything is driven by `rng` and by counters, so the same seed and
+    settings always give the same placements.  The caller may draw from `rng`
+    between yields (droplet shape); that is just as repeatable.
+    """
+    stall = 0
+    rate = 1.0  # acceptance-rate estimate; optimistic until measured
+    while stats.placed < stats.requested:
+        left = stats.max_attempts - stats.attempts
+        if left <= 0:
+            stats.stop = STOP_ATTEMPTS
+            return
+        batch = sample(next_batch_size(stats.requested - stats.placed,
+                                       rate, left))
+        stats.batches += 1
+        if not batch:
+            stats.stop = STOP_NO_SURFACE
+            return
+
+        used = accepted = 0
+        for pos, n in batch:
+            if stats.attempts >= stats.max_attempts:
+                break
+            stats.attempts += 1
+            used += 1
+            r = p.min_radius + (p.max_radius - p.min_radius) * \
+                rng.random() ** p.size_bias
+            if grid.collides(pos, r):
+                stall += 1
+                if stall >= STALL_LIMIT:
+                    stats.stop = STOP_STALLED
+                    return
+                continue
+            stall = 0
+            grid.add(pos, r)
+            accepted += 1
+            stats.placed += 1
+            yield pos, n, r
+            if stats.placed >= stats.requested:
+                break
+        if used:
+            rate = accepted / used
+    stats.stop = STOP_REACHED
+
+
+def shortfall_message(stats):
+    """Warning text for a run that did not reach the requested count."""
+    head = f"Created {stats.placed} of {stats.requested} droplets"
+    if stats.stop == STOP_STALLED:
+        return (f"{head}: no more free room - {STALL_LIMIT} positions in a "
+                f"row overlapped existing droplets. Try a smaller radius, "
+                f"lower Spacing, a larger surface or a lower Count.")
+    if stats.stop == STOP_ATTEMPTS:
+        return (f"{head}: attempt limit ({stats.max_attempts} positions) "
+                f"reached. The surface is too crowded for this count; try a "
+                f"smaller radius, lower Spacing or a lower Count.")
+    return f"{head}: the surface stopped providing sample positions."
+
+
+# ----------------------------------------------------------------------------
 # Operator
 # ----------------------------------------------------------------------------
 class DROPLETS_OT_generate(bpy.types.Operator):
@@ -346,24 +469,14 @@ class DROPLETS_OT_generate(bpy.types.Operator):
             return {'CANCELLED'}
 
         rng = random.Random(p.seed)
-        candidates = surface_candidates(context, p, rng, p.count * 8)
-        if not candidates:
-            self.report({'ERROR'}, "Could not sample the surface")
-            return {'CANCELLED'}
-
         grid = CollisionGrid(p.max_radius, p.spacing)
+        stats = PlacementStats(p.count)
+
+        def sample(n):
+            return surface_candidates(context, p, rng, n)
 
         bm = bmesh.new()
-        placed = 0
-        for pos, n in candidates:
-            if placed >= p.count:
-                break
-            r = p.min_radius + (p.max_radius - p.min_radius) * \
-                rng.random() ** p.size_bias
-            if grid.collides(pos, r):
-                continue
-            grid.add(pos, r)
-
+        for pos, n, r in place_droplets(sample, rng, p, grid, stats):
             t, b = flow_basis(n, rng, p.streak_jitter)
             rot = Matrix((t, b, n)).transposed().to_4x4()
 
@@ -376,7 +489,12 @@ class DROPLETS_OT_generate(bpy.types.Operator):
             bmesh.ops.create_uvsphere(
                 bm, u_segments=p.segments, v_segments=max(4, p.segments // 2),
                 radius=1.0, matrix=m)
-            placed += 1
+
+        placed = stats.placed
+        if placed == 0:  # empty or degenerate surface: nothing was sampled
+            bm.free()
+            self.report({'ERROR'}, "Could not sample the surface")
+            return {'CANCELLED'}
 
         for f in bm.faces:
             f.smooth = True
@@ -395,7 +513,10 @@ class DROPLETS_OT_generate(bpy.types.Operator):
         obj.select_set(True)
         context.view_layer.objects.active = obj
 
-        self.report({'INFO'}, f"Created {placed} droplets")
+        if stats.reached:
+            self.report({'INFO'}, f"Created {placed} droplets")
+        else:
+            self.report({'WARNING'}, shortfall_message(stats))
         return {'FINISHED'}
 
 
