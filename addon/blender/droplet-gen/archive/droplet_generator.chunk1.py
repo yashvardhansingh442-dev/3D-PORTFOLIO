@@ -272,117 +272,6 @@ def surface_candidates(context, props, rng, n):
     return out
 
 
-class SurfaceSample:
-    """One point drawn from a SurfaceSampler (everything in world space)."""
-    __slots__ = ("position", "normal", "tri_index", "bary")
-
-    def __init__(self, position, normal, tri_index, bary):
-        self.position = position    # Vector
-        self.normal = normal        # unit Vector (inverse-transpose of local)
-        self.tri_index = tri_index  # index into the evaluated loop triangles
-        self.bary = bary            # (wa, wb, wc); position = wa*a+wb*b+wc*c
-
-
-class SurfaceSampler:
-    """World-space triangle cache of one evaluated mesh, sampled by area.
-
-    Built once from the evaluated object (`from_object`) and then sampled any
-    number of times, so the depsgraph is evaluated and the mesh converted a
-    single time per run instead of once per candidate batch.
-
-    Draws from `rng` are exactly those of the old surface_candidates():
-    `rng.choices(cum_weights=..., k=n)` first (a binary search over the
-    cumulative areas), then two rng.random() per usable triangle.  The same
-    seed therefore gives the same candidates as before.
-
-    Invalidation: the cache holds copies only (no reference into the evaluated
-    mesh, which Blender frees), and is meant to live for one operator run.
-    `is_current(obj)` detects a changed object matrix; it cannot see mesh
-    edits or modifier changes, so never keep a sampler across runs - rebuild.
-    """
-
-    def __init__(self, corners, normals, areas, matrix_key=None):
-        self.corners = corners      # [(a, b, c)] world-space Vectors
-        self.normals = normals      # [unit Vector, or None if degenerate]
-        self.areas = areas          # world-space areas; 0.0 for degenerate
-        self.centroids = [(a + b + c) / 3.0 for a, b, c in corners]
-        self.cum_areas = list(itertools.accumulate(areas))
-        self.total_area = self.cum_areas[-1] if self.cum_areas else 0.0
-        self.matrix_key = matrix_key
-
-    @staticmethod
-    def _matrix_key(obj):
-        return tuple(c for row in obj.matrix_world for c in row)
-
-    @classmethod
-    def from_object(cls, context, obj):
-        """Extract the evaluated, triangulated world-space surface of `obj`."""
-        dg = context.evaluated_depsgraph_get()
-        ev = obj.evaluated_get(dg)
-        me = ev.to_mesh()
-        try:
-            me.calc_loop_triangles()
-            mw = ev.matrix_world
-            nmat = mw.to_3x3().inverted_safe().transposed()
-            # World-space areas: local areas are wrong under non-uniform
-            # scale or shear.
-            world = [mw @ v.co for v in me.vertices]
-            corners, normals, areas = [], [], []
-            for t in me.loop_triangles:
-                a, b, c = (world[i] for i in t.vertices)
-                area = 0.5 * (b - a).cross(c - a).length
-                if area > 0.0 and math.isfinite(area):
-                    normals.append((nmat @ t.normal).normalized())
-                else:
-                    area = 0.0      # degenerate: weight 0, never chosen
-                    normals.append(None)
-                corners.append((a, b, c))
-                areas.append(area)
-        finally:
-            ev.to_mesh_clear()      # `me` is invalid from here on
-        return cls(corners, normals, areas, cls._matrix_key(obj))
-
-    def is_current(self, obj):
-        """False once the object's matrix differs from the cached one."""
-        return self.matrix_key == self._matrix_key(obj)
-
-    @property
-    def usable(self):
-        return self.total_area > 0.0
-
-    def sample(self, rng, n):
-        """Up to n SurfaceSample, uniform over surface area (not triangles)."""
-        if not self.usable:
-            return []
-        out = []
-        for i in rng.choices(range(len(self.areas)),
-                             cum_weights=self.cum_areas, k=n):
-            if self.areas[i] <= 0.0:
-                continue
-            a, b, c = self.corners[i]
-            r1, r2 = rng.random(), rng.random()
-            if r1 + r2 > 1.0:
-                r1, r2 = 1.0 - r1, 1.0 - r2
-            p = a + r1 * (b - a) + r2 * (c - a)
-            out.append(SurfaceSample(p, self.normals[i], i,
-                                     (1.0 - r1 - r2, r1, r2)))
-        return out
-
-    def candidates(self, rng, n):
-        """Same (position, normal) list as surface_candidates()."""
-        return [(s.position, s.normal) for s in self.sample(rng, n)]
-
-
-def surface_sampler_fn(context, props, rng):
-    """`sample(n)` for place_droplets(): the cached sampler on a mesh, the old
-    surface_candidates() path (plane fallback) otherwise."""
-    obj = context.active_object
-    if obj and obj.type == 'MESH':
-        sampler = SurfaceSampler.from_object(context, obj)
-        return lambda n: sampler.candidates(rng, n)
-    return lambda n: surface_candidates(context, props, rng, n)
-
-
 def droplet_axes(r, max_radius, height, streak, u):
     """Semi-axes (along flow, across flow, along normal) of one droplet.
 
@@ -396,13 +285,8 @@ def droplet_axes(r, max_radius, height, streak, u):
     return r * stretch, r, r * h
 
 
-def flow_basis(n, rng, jitter, angle=None):
-    """Orthonormal basis (tangent, bitangent, normal); tangent points downhill.
-
-    `angle` is an optional pre-drawn jitter rotation (radians).  When it is
-    None the angle is drawn from `rng` exactly as before; collision uses the
-    pre-drawn form so the footprint and the geometry share one orientation.
-    """
+def flow_basis(n, rng, jitter):
+    """Orthonormal basis (tangent, bitangent, normal); tangent points downhill."""
     g = Vector((0, 0, -1))
     t = g - n * g.dot(n)
     if t.length < 1e-4:  # surface is horizontal: random direction
@@ -410,10 +294,8 @@ def flow_basis(n, rng, jitter, angle=None):
         if t.length < 1e-4:
             t = n.cross(Vector((0, 1, 0)))
     t.normalize()
-    if angle is None:
-        angle = rng.uniform(-jitter, jitter) if jitter > 0 else 0.0
-    if angle:
-        t = Quaternion(n, angle) @ t
+    if jitter > 0:
+        t = Quaternion(n, rng.uniform(-jitter, jitter)) @ t
     b = n.cross(t).normalized()
     return t, b
 
@@ -650,180 +532,6 @@ def build_droplet(bm, pos, t, b, n, r, props, rng, behaviour=None):
 
 
 # ----------------------------------------------------------------------------
-# Droplet footprints (collision shapes)
-# ----------------------------------------------------------------------------
-# A footprint is a short chain of spheres centred on the droplet's flow axis
-# (the tangent `t`, in the surface plane).  Two droplets collide when any
-# sphere of one is closer to any sphere of the other than
-#     (r_i + r_j) * spacing
-# which for two single spheres is exactly the old test.  The chain models the
-# deterministic part of the generated geometry (size, stretch, taper,
-# orientation).  Where a builder draws a random size, the footprint takes the
-# upper bound, so flowing and stretched droplets never poke out lengthwise.
-# The small remaining jitter (width +-12 %, ripple +-10 %, meander) is not
-# modelled, as it never was for round droplets; Spacing < 1 is what absorbs
-# it.  A round STAGNANT droplet is one sphere of radius r, as before.
-MAX_COLLISION_SAMPLES = 6
-FLOW_ASYM_MAX = 1.07        # build_flowing_droplet draws asym_amp in [0.02, 0.07]
-FLOW_LENGTH_MAX = 1.25      # ... and its length factor in [0.75, 1.25]
-FLOW_PROFILE_STEPS = 48
-
-
-def _flow_profile():
-    """(x position, half-width) of build_flowing_droplet, per unit of r / L.
-
-    Mirrors the ring loop there: x = (-0.68 + s) * total_len and
-    half-width = r * sin(pi s)^0.55 * (0.28 + 0.78 * smoothstep(s)^1.15).
-    """
-    out = []
-    for j in range(FLOW_PROFILE_STEPS + 1):
-        s = j / FLOW_PROFILE_STEPS
-        u_cap = max(0.0, math.sin(math.pi * s)) ** 0.55
-        st = s * s * (3.0 - 2.0 * s)
-        out.append((-0.68 + s, u_cap * (0.28 + 0.78 * st ** 1.15)))
-    return tuple(out)
-
-
-FLOW_PROFILE = _flow_profile()
-FLOW_PEAK_WIDTH = max(w for _, w in FLOW_PROFILE) * FLOW_ASYM_MAX
-
-
-def stagnant_chain(r, max_radius, height, streak):
-    """[(offset along flow axis, sphere radius)] for a STAGNANT droplet.
-
-    Uses droplet_axes() (the builder's own stretch rule) with its random draw
-    at the upper bound.  Without streak this is the single sphere (0, r).
-    Otherwise a capsule-like chain of equal spheres that encloses the
-    stretched ellipse; the stretch is already limited by Height and
-    MAX_ASPECT inside droplet_axes().
-    """
-    a, w, _ = droplet_axes(r, max_radius, height, streak, 1.0)
-    reach = a - w
-    if reach <= 1e-9 * w:
-        return ((0.0, r),)
-    m = math.ceil(reach / w - 1e-9)
-    step = reach / m
-    rho = w + (step * step / 8.0) * (1.0 / w - w / (a * a))
-    return tuple((i * step, rho) for i in range(-m, m + 1))
-
-
-def flowing_chain(r, slope, max_radius, streak):
-    """[(offset along flow axis, sphere radius)] for a FLOWING droplet.
-
-    Follows build_flowing_droplet: total length from the same elongation
-    rule at its longest random length (FLOW_LENGTH_MAX), tail at -0.68 L and
-    head at +0.32 L from the sample point, width profile as above.  The
-    profile is cut into k equal slices and each slice gets one sphere that
-    encloses it.
-    """
-    size_factor = r / max(max_radius, 1e-6)
-    elong = (max(1.35, streak) * (0.65 + 0.35 * size_factor)
-             * (0.25 + 0.75 * slope))
-    total_len = r * (2.0 + 1.4 * elong * FLOW_LENGTH_MAX)
-    k = min(MAX_COLLISION_SAMPLES,
-            max(2, math.ceil(total_len / (1.6 * r * FLOW_PEAK_WIDTH))))
-    wk = r * FLOW_ASYM_MAX
-    steps = FLOW_PROFILE_STEPS
-    out = []
-    for i in range(k):
-        lo, hi = (i * steps) // k, ((i + 1) * steps) // k
-        xc = 0.5 * (FLOW_PROFILE[lo][0] + FLOW_PROFILE[hi][0]) * total_len
-        rad2 = 0.0
-        for j in range(lo, hi + 1):
-            dx = FLOW_PROFILE[j][0] * total_len - xc
-            wy = FLOW_PROFILE[j][1] * wk
-            d2 = dx * dx + wy * wy
-            if d2 > rad2:
-                rad2 = d2
-        out.append((xc, math.sqrt(rad2)))
-    return tuple(out)
-
-
-class Footprint:
-    """Collision shape of one droplet: world-space spheres around `pos`.
-
-    spheres: tuple of (x, y, z, radius, offset), offset = distance of the
-    sphere centre from the droplet's sample point.  basis is the (t, b)
-    orientation the geometry must use, or None for an isotropic footprint.
-    behaviour is the resolved STAGNANT / FLOWING behaviour.
-    """
-
-    __slots__ = ("x", "y", "z", "spheres", "behaviour", "basis")
-
-    def __init__(self, x, y, z, spheres, behaviour=BEHAVIOUR_STAGNANT,
-                 basis=None):
-        self.x, self.y, self.z = x, y, z
-        self.spheres = spheres
-        self.behaviour = behaviour
-        self.basis = basis
-
-    def extent(self, spacing):
-        """Farthest distance from the sample point at which this droplet can
-        still collide with a zero-size neighbour."""
-        return max(off + rad * spacing for _, _, _, rad, off in self.spheres)
-
-
-def sphere_footprint(pos, r):
-    """Footprint of a plain sphere: the legacy (position, radius) droplet."""
-    return Footprint(pos[0], pos[1], pos[2], ((pos[0], pos[1], pos[2], r, 0.0),))
-
-
-def make_footprint(pos, n, r, p, rng):
-    """Footprint of the droplet that would be built at (pos, n, r).
-
-    The behaviour is the resolved one (AUTO becomes STAGNANT or FLOWING from
-    the normal), so the footprint matches the geometry build_droplet() makes.
-    Round footprints draw nothing from `rng`.  An elongated footprint needs
-    its orientation now, so it draws the jitter angle here (in the same
-    position of the stream flow_basis() would draw it, just earlier) and hands
-    the finished basis on in `.basis`.
-    """
-    mode = resolve_behaviour(
-        getattr(p, "behaviour_mode", BEHAVIOUR_STAGNANT), n, p)
-    if mode == BEHAVIOUR_FLOWING:
-        slope = math.sqrt(max(0.0, 1.0 - n[2] * n[2]))
-        chain = flowing_chain(r, slope, p.max_radius, p.streak)
-    else:
-        chain = stagnant_chain(r, p.max_radius, p.height, p.streak)
-    px, py, pz = pos[0], pos[1], pos[2]
-    if len(chain) == 1:
-        return Footprint(px, py, pz, ((px, py, pz, chain[0][1], 0.0),), mode)
-    jitter = p.streak_jitter
-    angle = rng.uniform(-jitter, jitter) if jitter > 0 else 0.0
-    t, b = flow_basis(n, rng, jitter, angle)
-    spheres = tuple((px + t[0] * off, py + t[1] * off, pz + t[2] * off,
-                     rad, abs(off)) for off, rad in chain)
-    return Footprint(px, py, pz, spheres, mode, (t, b))
-
-
-def footprint_bound(p):
-    """Upper bound of Footprint.extent() over every droplet these settings
-    can produce (largest radius, steepest slope).  Sizes the grid cells."""
-    mode = getattr(p, "behaviour_mode", BEHAVIOUR_STAGNANT)
-    spacing = p.spacing
-    chains = []
-    if mode != BEHAVIOUR_FLOWING:
-        chains.append(stagnant_chain(p.max_radius, p.max_radius, p.height,
-                                     p.streak))
-    if mode in (BEHAVIOUR_FLOWING, BEHAVIOUR_AUTO):
-        chains.append(flowing_chain(p.max_radius, 1.0, p.max_radius, p.streak))
-    best = p.max_radius * spacing
-    for chain in chains:
-        best = max(best, max(abs(o) + rad * spacing for o, rad in chain))
-    return best
-
-
-def footprints_collide(a, b, spacing):
-    """Brute-force pair test (reference for the grid and for the tests)."""
-    for ax, ay, az, ar, _ in a.spheres:
-        for bx, by, bz, br, _ in b.spheres:
-            dx, dy, dz = ax - bx, ay - by, az - bz
-            if math.sqrt(dx * dx + dy * dy + dz * dz) < (ar + br) * spacing:
-                return True
-    return False
-
-
-# ----------------------------------------------------------------------------
 # Collision detection
 # ----------------------------------------------------------------------------
 CELL_MARGIN = 1e-5  # > float32 rounding error (about 3e-7) of the distance test
@@ -832,36 +540,27 @@ CELL_MARGIN = 1e-5  # > float32 rounding error (about 3e-7) of the distance test
 class CollisionGrid:
     """Spatial hash for the droplet overlap test.
 
-    Two footprints collide when some sphere of one is closer to some sphere
-    of the other than (r1 + r2) * spacing.  For two round droplets that is the
-    original  distance < (r1 + r2) * spacing.
+    Two droplets collide when  distance < (r1 + r2) * spacing.  With radii
+    capped at max_radius the largest distance at which any pair can collide is
 
-    Every footprint has an `extent`: the farthest its spheres reach from the
-    droplet's sample point, radii scaled by spacing.  Two droplets can only
-    collide when their sample points are closer than extent_a + extent_b.
+        max_dist = 2 * max_radius * spacing
 
-    Cells are sized from `max_extent` (an upper bound of any footprint's
-    extent; default max_radius * spacing, i.e. round droplets only) exactly
-    like the old grid, cell = 2 * max_extent / reach, reach = ceil(spacing),
-    enlarged by CELL_MARGIN because mathutils.Vector stores float32.
-
-    A query does not assume that bound.  It looks
-    ceil((extent + largest extent stored so far) / cell) cells in every
-    direction, so a long droplet, even one longer than `max_extent` allowed
-    for, is still compared with every neighbour it could touch.  Round droplets give
-    the same 3x3x3 (reach 1) search as before.  Candidates are visited in cell
-    order, then insertion order: deterministic.
+    Points closer than max_dist differ by at most `reach` cells along every
+    axis, where reach = ceil(spacing) (at least 1).  The cell size is set to
+    max_dist / reach, enlarged by CELL_MARGIN, so that reach * cell is always
+    >= max_dist.  The margin is needed because mathutils.Vector stores float32:
+    its subtraction/length can accept a pair a few 1e-7 (relative) farther
+    apart than the exact limit, and the grid must still find that pair.
+    All (2 * reach + 1)^3 cells around the candidate are therefore enough,
+    and never more than needed.  The exact distance test is unchanged.
     """
 
-    def __init__(self, max_radius, spacing, max_extent=None):
+    def __init__(self, max_radius, spacing):
         self.spacing = spacing
-        base = max_radius * spacing
-        self.extent_bound = base if max_extent is None else max(base, max_extent)
-        self.max_dist = 2.0 * self.extent_bound
+        self.max_dist = 2.0 * max_radius * spacing
         # spacing == 0 can never collide (distance < 0 is impossible)
         self.enabled = self.max_dist > 0.0
         self.cells = {}
-        self._stored_extent = 0.0
         if self.enabled:
             self.reach = max(1, math.ceil(spacing))
             self.cell = self.max_dist / self.reach * (1.0 + CELL_MARGIN)
@@ -872,52 +571,21 @@ class CollisionGrid:
         return (int(v.x // c), int(v.y // c), int(v.z // c))
 
     def add(self, pos, r):
-        """Add a round droplet (legacy interface)."""
-        self.add_footprint(sphere_footprint(pos, r))
+        if self.enabled:
+            self.cells.setdefault(self._key(pos), []).append((pos, r))
 
     def collides(self, pos, r):
-        """Test a round droplet (legacy interface)."""
-        return self.collides_footprint(sphere_footprint(pos, r))
-
-    def add_footprint(self, fp):
-        if not self.enabled:
-            return
-        ext = fp.extent(self.spacing)
-        c = self.cell
-        key = (int(fp.x // c), int(fp.y // c), int(fp.z // c))
-        self.cells.setdefault(key, []).append(
-            (fp.x, fp.y, fp.z, ext, fp.spheres))
-        if ext > self._stored_extent:
-            self._stored_extent = ext
-
-    def collides_footprint(self, fp):
         if not self.enabled:
             return False
+        kx, ky, kz = self._key(pos)
         spacing = self.spacing
-        c = self.cell
-        ext = fp.extent(spacing)
-        reach = max(1, math.ceil(
-            (ext + self._stored_extent) * (1.0 + CELL_MARGIN) / c - 1e-9))
-        px, py, pz = fp.x, fp.y, fp.z
-        kx, ky, kz = int(px // c), int(py // c), int(pz // c)
-        spheres = fp.spheres
         cells = self.cells
-        rng = range(-reach, reach + 1)
-        for dx in rng:
-            for dy in rng:
-                for dz in rng:
-                    for qx, qy, qz, qext, qs in cells.get(
-                            (kx + dx, ky + dy, kz + dz), ()):
-                        ex, ey, ez = px - qx, py - qy, pz - qz
-                        lim = ext + qext
-                        if ex * ex + ey * ey + ez * ez > lim * lim * (1.0 + 1e-9):
-                            continue  # sample points too far apart to touch
-                        for ax, ay, az, ar, _ in spheres:
-                            for bx, by, bz, br, _ in qs:
-                                sx, sy, sz = ax - bx, ay - by, az - bz
-                                if math.sqrt(sx * sx + sy * sy + sz * sz) < \
-                                        (ar + br) * spacing:
-                                    return True
+        for dx in self._offsets:
+            for dy in self._offsets:
+                for dz in self._offsets:
+                    for q, rq in cells.get((kx + dx, ky + dy, kz + dz), ()):
+                        if (pos - q).length < (r + rq) * spacing:
+                            return True
         return False
 
 
@@ -977,13 +645,8 @@ class PlacementStats:
         return self.placed >= self.requested
 
 
-def place_droplets(sample, rng, p, grid, stats, shape=None):
+def place_droplets(sample, rng, p, grid, stats):
     """Generator: yield (position, normal, radius) of each accepted droplet.
-
-    With `shape(pos, n, r, rng) -> Footprint` the collision test uses each
-    droplet's own footprint and the generator yields (position, normal,
-    radius, footprint) instead.  Without it every droplet is a sphere, as
-    before.
 
     `sample(n)` returns up to n (position, normal) candidates.  Candidates are
     requested in batches; every one consumes one attempt, whether or not it is
@@ -1017,25 +680,17 @@ def place_droplets(sample, rng, p, grid, stats, shape=None):
             used += 1
             r = p.min_radius + (p.max_radius - p.min_radius) * \
                 rng.random() ** p.size_bias
-            fp = None if shape is None else shape(pos, n, r, rng)
-            if (grid.collides(pos, r) if fp is None
-                    else grid.collides_footprint(fp)):
+            if grid.collides(pos, r):
                 stall += 1
                 if stall >= STALL_LIMIT:
                     stats.stop = STOP_STALLED
                     return
                 continue
             stall = 0
-            if fp is None:
-                grid.add(pos, r)
-            else:
-                grid.add_footprint(fp)
+            grid.add(pos, r)
             accepted += 1
             stats.placed += 1
-            if fp is None:
-                yield pos, n, r
-            else:
-                yield pos, n, r, fp
+            yield pos, n, r
             if stats.placed >= stats.requested:
                 break
         if used:
@@ -1057,25 +712,6 @@ def shortfall_message(stats):
     return f"{head}: the surface stopped providing sample positions."
 
 
-def generate_droplets(bm, sample, rng, p, stats):
-    """Place droplets with shape-aware collision and build them into `bm`.
-
-    The footprint is made from the behaviour the droplet will really get
-    (AUTO already resolved) and its orientation is reused by the geometry.
-    """
-    grid = CollisionGrid(p.max_radius, p.spacing, footprint_bound(p))
-
-    def shape(pos, n, r, rng_):
-        return make_footprint(pos, n, r, p, rng_)
-
-    for pos, n, r, fp in place_droplets(sample, rng, p, grid, stats, shape):
-        if fp.basis is not None:
-            t, b = fp.basis
-        else:
-            t, b = flow_basis(n, rng, p.streak_jitter)
-        build_droplet(bm, pos, t, b, n, r, p, rng, behaviour=fp.behaviour)
-
-
 # ----------------------------------------------------------------------------
 # Operator
 # ----------------------------------------------------------------------------
@@ -1092,12 +728,16 @@ class DROPLETS_OT_generate(bpy.types.Operator):
             return {'CANCELLED'}
 
         rng = random.Random(p.seed)
+        grid = CollisionGrid(p.max_radius, p.spacing)
         stats = PlacementStats(p.count)
 
-        sample = surface_sampler_fn(context, p, rng)
+        def sample(n):
+            return surface_candidates(context, p, rng, n)
 
         bm = bmesh.new()
-        generate_droplets(bm, sample, rng, p, stats)
+        for pos, n, r in place_droplets(sample, rng, p, grid, stats):
+            t, b = flow_basis(n, rng, p.streak_jitter)
+            build_droplet(bm, pos, t, b, n, r, p, rng)
 
         placed = stats.placed
         if placed == 0:  # empty or degenerate surface: nothing was sampled

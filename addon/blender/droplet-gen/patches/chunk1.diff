@@ -1,0 +1,123 @@
+--- droplet_generator.orig.py	2026-12-03 05:37:47.113044508 +0000
++++ droplet_generator.py	2026-12-03 05:38:22.214800445 +0000
+@@ -25,6 +25,17 @@
+ HEIGHT_MIN, HEIGHT_MAX = 0.5, 1.25   # flatten / elongate along the normal
+ MAX_ASPECT = 3.0                     # longest axis / shortest axis, any droplet
+ 
++# Behaviour modes (Chunk 1).  AUTO decides per droplet from the local face
++# normal only: slope angle = angle between the surface and the horizontal,
++# measured with abs(normal . gravity), so floors and ceilings both read 0 deg
++# and a vertical wall reads 90 deg.
++BEHAVIOUR_STAGNANT = "STAGNANT"
++BEHAVIOUR_FLOWING = "FLOWING"
++BEHAVIOUR_AUTO = "AUTO"
++GRAVITY = (0.0, 0.0, -1.0)
++AUTO_SLOPE_DEFAULT = 35.0   # degrees; slope >= threshold -> FLOWING
++SLOPE_EPS = 1e-4            # degrees; > float32 error of a Vector normal (~1e-5)
++
+ 
+ # ----------------------------------------------------------------------------
+ # Material
+@@ -139,6 +150,23 @@
+     size_bias: FloatProperty(
+         name="Small Bias", default=2.0, min=1.0, max=6.0,
+         description="Higher values give many small droplets and few large ones")
++    behaviour_mode: EnumProperty(
++        name="Behaviour", default="STAGNANT",
++        description="How each droplet is shaped",
++        items=[("STAGNANT", "Stagnant",
++                "Round droplets that sit on the surface"),
++               ("FLOWING", "Flowing",
++                "Droplets elongated along the downhill direction"),
++               ("AUTO", "Auto",
++                "Choose per droplet from the local surface slope: gentle "
++                "slopes stay stagnant, steep ones flow")])
++    auto_slope_threshold: FloatProperty(
++        name="Slope Threshold", default=AUTO_SLOPE_DEFAULT, min=0.0, max=90.0,
++        precision=1,
++        description="Auto mode: angle (degrees) between the surface and the "
++                    "horizontal. Droplets on a surface at or above this "
++                    "slope flow; below it they stay stagnant. 0 = flat "
++                    "ground, 90 = vertical wall")
+     height: FloatProperty(
+         name="Height", default=1.0, min=HEIGHT_MIN, max=HEIGHT_MAX,
+         description="Droplet height relative to its radius "
+@@ -437,11 +465,67 @@
+     return created
+ 
+ 
++def slope_angle_degrees(normal, gravity=GRAVITY):
++    """Angle in degrees between the surface and the horizontal, or None.
++
++    Computed from the normalized normal as acos(abs(normal . gravity)):
++    0 for a horizontal surface (facing up or down), 90 for a vertical one.
++    Returns None for a zero-length, non-finite or malformed normal.
++    """
++    try:
++        nx, ny, nz = float(normal[0]), float(normal[1]), float(normal[2])
++        gx, gy, gz = (float(c) for c in gravity)
++    except (TypeError, ValueError, IndexError):
++        return None
++    nlen = math.sqrt(nx * nx + ny * ny + nz * nz)
++    glen = math.sqrt(gx * gx + gy * gy + gz * gz)
++    if not (math.isfinite(nlen) and nlen > 1e-12 and glen > 1e-12):
++        return None
++    cos_theta = abs((nx * gx + ny * gy + nz * gz) / (nlen * glen))
++    cos_theta = min(1.0, max(-1.0, cos_theta))
++    return math.degrees(math.acos(cos_theta))
++
++
++def classify_behaviour(normal, threshold=AUTO_SLOPE_DEFAULT):
++    """AUTO rule: FLOWING when slope >= threshold, otherwise STAGNANT.
++
++    An invalid normal is STAGNANT.  SLOPE_EPS makes "exactly at the
++    threshold" robust against the float32 precision of Blender vectors.
++    """
++    angle = slope_angle_degrees(normal)
++    if angle is None:
++        return BEHAVIOUR_STAGNANT
++    if not math.isfinite(threshold):
++        threshold = AUTO_SLOPE_DEFAULT
++    if angle >= threshold - SLOPE_EPS:
++        return BEHAVIOUR_FLOWING
++    return BEHAVIOUR_STAGNANT
++
++
++def resolve_behaviour(mode, normal, props=None):
++    """Turn a behaviour mode into STAGNANT or FLOWING for one droplet.
++
++    AUTO uses only `normal` and the slope threshold: no random numbers, no
++    radius, no position.  Unknown modes fall back to STAGNANT.
++    """
++    if mode == BEHAVIOUR_FLOWING:
++        return BEHAVIOUR_FLOWING
++    if mode == BEHAVIOUR_AUTO:
++        return classify_behaviour(
++            normal, getattr(props, "auto_slope_threshold", AUTO_SLOPE_DEFAULT))
++    return BEHAVIOUR_STAGNANT
++
++
+ def build_droplet(bm, pos, t, b, n, r, props, rng, behaviour=None):
+-    """Dispatch droplet geometry creation for STAGNANT or FLOWING behaviour."""
++    """Dispatch droplet geometry creation (STAGNANT, FLOWING or AUTO).
++
++    `behaviour` overrides props.behaviour_mode.  AUTO is resolved here from
++    the sampled face normal `n`.
++    """
+     mode = behaviour if behaviour is not None else getattr(
+         props, "behaviour_mode", "STAGNANT"
+     )
++    mode = resolve_behaviour(mode, n, props)
+     if mode == "FLOWING":
+         return build_flowing_droplet(bm, pos, t, b, n, r, props, rng)
+     return build_stagnant_droplet(bm, pos, t, b, n, r, props, rng)
+@@ -739,6 +823,9 @@
+ 
+         box = layout.box()
+         box.label(text="Shape")
++        box.prop(p, "behaviour_mode")
++        if p.behaviour_mode == 'AUTO':
++            box.prop(p, "auto_slope_threshold")
+         box.prop(p, "height")
+         box.prop(p, "embed")
+         box.prop(p, "streak")
