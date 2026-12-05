@@ -45,6 +45,27 @@ MIN_SPACING_EFFECTIVE = 0.35
 # Modal batching
 MODAL_TIME_BUDGET_SEC = 0.035
 
+# Condensation layers (Stage 1)
+LAYER_MAIN, LAYER_MICRO = 0, 1       # per-face material slot of each layer
+MICRO_SEGMENTS = 10                  # low-poly: microdroplets are tiny
+MICRO_SPACING = 0.6                  # tighter packing than main droplets
+MICRO_EMBED = 0.75                   # sunk in: low profile, no floating
+MICRO_SIZE_BIAS = 2.5                # many more small than large
+MICRO_HEIGHT = (0.35, 0.65)          # flat caps, not scaled-down spheres
+MICRO_STREAK_MAX = 1.25
+MICRO_ROUGHNESS_ADD = 0.04
+MICRO_MATERIAL_NAME = "Droplet_Water_Micro"
+MOISTURE_MAT_NAME = "Droplet_Moisture"
+MOISTURE_GROUP_NAME = "DropletMoistureShell"
+MOISTURE_OFFSET_FRACTION = 0.0004    # shell offset, fraction of target size
+MOISTURE_OFFSET_MIN = 1e-4
+MOISTURE_MAX_ALPHA = 0.8             # alpha at intensity 1.0 and full mask
+MOISTURE_MAT_VERSION = 3             # bump to rebuild flagged moisture materials
+MOISTURE_STRETCH = (0.38, 0.62)      # noise range stretched to 0..1 (tunable)
+MOISTURE_GRAIN_SCALE = 40.0          # fine grain frequency, x Noise Scale
+MICRO_VAR_AMP = 0.08                 # micro roughness variation (+/- half)
+MICRO_VAR_PATCH_RADII = 3.0          # variation patch size, in main min radii
+
 
 # ----------------------------------------------------------------------------
 # Material
@@ -432,6 +453,9 @@ def _refresh_material(p):
     mat = bpy.data.materials.get(MATERIAL_NAME)
     if mat is not None:
         build_material(p)
+    micro = bpy.data.materials.get(_addon_material_name(MICRO_MATERIAL_NAME))
+    if micro is not None:
+        build_micro_material(p)
 
 
 def update_values(self, context):
@@ -464,6 +488,371 @@ def update_eevee(self, context):
     _refresh_material(self)
     if self.eevee_setup and context is not None and context.scene is not None:
         configure_eevee_scene(context.scene)
+
+
+# ----------------------------------------------------------------------------
+# Condensation layers: micro material, moisture shell (Stage 1)
+# ----------------------------------------------------------------------------
+class _PropsView:
+    """Read-through view of `base` with some attributes overridden.
+
+    Lets the existing builders and placement code run on microdroplet
+    settings without touching the user's real properties.
+    """
+
+    def __init__(self, base, **overrides):
+        self._base = base
+        self.__dict__.update(overrides)
+
+    def __getattr__(self, name):
+        return getattr(self._base, name)
+
+
+def _addon_material_name(base):
+    """`base` if free or ours; a suffixed name if a foreign material owns it."""
+    m = bpy.data.materials.get(base)
+    if m is None:
+        return base
+    nt = m.node_tree if m.use_nodes else None
+    if nt is not None and nt.nodes.get("DropletOutput") is not None:
+        return base
+    return base + "_Generated"
+
+
+def build_micro_material(p):
+    """Microdroplet liquid: same DropletMat group, slightly rougher."""
+    base_rough = min(1.0, max(p.roughness, 0.0) + MICRO_ROUGHNESS_ADD)
+    view = _PropsView(p, roughness=base_rough)
+    mat = build_material(view, name=_addon_material_name(MICRO_MATERIAL_NAME))
+    _add_micro_variation(mat, base_rough, p.min_radius)
+    return mat
+
+
+def _add_micro_variation(mat, base_rough, min_radius):
+    """Vary micro roughness in soft patches so beads do not all reflect alike.
+
+    Lives in the micro material only (the shared DropletMat group and the main
+    droplet material are untouched). Renderer-agnostic: position noise, not
+    per-island data. The base roughness stays a node value, so the Roughness
+    slider keeps its meaning.
+    """
+    nt = mat.node_tree
+    grp = nt.nodes.get("DropletGroup")
+    if grp is None or grp.inputs.get("Roughness") is None:
+        return
+    base = nt.nodes.get("MicroRoughBase")
+    if base is None:
+        N, L = nt.nodes, nt.links
+        base = N.new("ShaderNodeValue")
+        base.name = base.label = "MicroRoughBase"
+        base.location = (-500, -120)
+        scale = N.new("ShaderNodeValue")
+        scale.name = scale.label = "MicroNoiseScale"
+        scale.location = (-500, -240)
+        tc = N.new("ShaderNodeTexCoord")
+        tc.location = (-700, -240)
+        noise = N.new("ShaderNodeTexNoise")
+        noise.location = (-500, -380)
+        noise.inputs["Detail"].default_value = 2.0
+        centre = N.new("ShaderNodeMath")
+        centre.operation = 'SUBTRACT'
+        centre.inputs[1].default_value = 0.5
+        centre.location = (-300, -380)
+        rough = N.new("ShaderNodeMath")
+        rough.operation = 'MULTIPLY_ADD'     # (noise - 0.5) * amp + base
+        rough.use_clamp = True
+        rough.inputs[1].default_value = MICRO_VAR_AMP
+        rough.location = (-100, -300)
+        L.new(tc.outputs["Object"], noise.inputs["Vector"])
+        L.new(scale.outputs[0], noise.inputs["Scale"])
+        L.new(noise.outputs["Fac"], centre.inputs[0])
+        L.new(centre.outputs[0], rough.inputs[0])
+        L.new(base.outputs[0], rough.inputs[2])
+        if not grp.inputs["Roughness"].is_linked:
+            L.new(rough.outputs[0], grp.inputs["Roughness"])
+    base.outputs[0].default_value = base_rough
+    nt.nodes["MicroNoiseScale"].outputs[0].default_value = \
+        1.0 / max(min_radius * MICRO_VAR_PATCH_RADII, 1e-6)
+
+
+def _find_flagged(collection, key):
+    for d in collection:
+        if d.get(key):
+            return d
+    return None
+
+
+def _build_moisture_nodes(mat):
+    nt = mat.node_tree
+    nt.nodes.clear()    # safe: only ever called on a material we flagged
+    N, L = nt.nodes, nt.links
+
+    def value(name, loc):
+        n = N.new("ShaderNodeValue")
+        n.name = n.label = name
+        n.location = loc
+        return n
+
+    def math(op, loc, a=None, b=None, clamp=False):
+        n = N.new("ShaderNodeMath")
+        n.operation = op
+        n.use_clamp = clamp
+        n.location = loc
+        if a is not None:
+            n.inputs[0].default_value = a
+        if b is not None:
+            n.inputs[1].default_value = b
+        return n
+
+    def noise(loc, detail):
+        n = N.new("ShaderNodeTexNoise")
+        n.location = loc
+        n.inputs["Detail"].default_value = detail
+        n.inputs["Roughness"].default_value = 0.55
+        return n
+
+    intensity = value("MoistIntensity", (-1100, -300))
+    coverage = value("MoistCoverage", (-1100, -420))
+    scale = value("MoistNoiseScale", (-1100, 250))
+    tc = N.new("ShaderNodeTexCoord")
+    tc.location = (-1100, 450)
+
+    n1 = noise((-800, 300), 5.0)                  # broad, soft patches
+    n2 = noise((-800, 0), 3.0)                    # fine breakup
+    n3 = noise((-800, -300), 2.0)                 # very fine grain
+    fine_scale = math('MULTIPLY', (-950, 100), b=5.0)
+    grain_scale = math('MULTIPLY', (-950, -200), b=MOISTURE_GRAIN_SCALE)
+    for n in (n1, n2, n3):
+        L.new(tc.outputs["Object"], n.inputs["Vector"])
+    L.new(scale.outputs[0], n1.inputs["Scale"])
+    L.new(scale.outputs[0], fine_scale.inputs[0])
+    L.new(fine_scale.outputs[0], n2.inputs["Scale"])
+    L.new(scale.outputs[0], grain_scale.inputs[0])
+    L.new(grain_scale.outputs[0], n3.inputs["Scale"])
+
+    w1 = math('MULTIPLY', (-560, 300), b=0.7)
+    w2 = math('MULTIPLY', (-560, 0), b=0.3)
+    mix = math('ADD', (-380, 200))
+    L.new(n1.outputs["Fac"], w1.inputs[0])
+    L.new(n2.outputs["Fac"], w2.inputs[0])
+    L.new(w1.outputs[0], mix.inputs[0])
+    L.new(w2.outputs[0], mix.inputs[1])
+
+    # Noise values cluster near 0.5, which would make Coverage act like a
+    # global brightness knob. Stretch them to ~0..1 first so the threshold
+    # really selects "how much of the surface" gets haze.
+    stretch = N.new("ShaderNodeMapRange")
+    stretch.clamp = True
+    stretch.location = (-380, 0)
+    stretch.inputs["From Min"].default_value = MOISTURE_STRETCH[0]
+    stretch.inputs["From Max"].default_value = MOISTURE_STRETCH[1]
+    L.new(mix.outputs[0], stretch.inputs["Value"])
+
+    # Coverage slides a soft threshold across the stretched field:
+    # 0 = none, 1 = everywhere (lo = 1 - 1.3*cov, hi = lo + 0.3).
+    lo = math('MULTIPLY_ADD', (-560, -300), b=-1.3)
+    lo.inputs[2].default_value = 1.0
+    hi = math('ADD', (-560, -420), b=0.3)
+    L.new(coverage.outputs[0], lo.inputs[0])
+    L.new(lo.outputs[0], hi.inputs[0])
+    mr = N.new("ShaderNodeMapRange")
+    mr.interpolation_type = 'SMOOTHSTEP'
+    mr.clamp = True
+    mr.location = (-200, 200)
+    L.new(stretch.outputs["Result"], mr.inputs["Value"])
+    L.new(lo.outputs[0], mr.inputs["From Min"])
+    L.new(hi.outputs[0], mr.inputs["From Max"])
+
+    # Grain: 45% .. 100% of the patch value, so the haze reads as fine
+    # moisture speckle rather than a smooth cloud. Never fully removes it.
+    gr = N.new("ShaderNodeMapRange")
+    gr.interpolation_type = 'SMOOTHSTEP'
+    gr.clamp = True
+    gr.location = (-200, -100)
+    gr.inputs["From Min"].default_value = 0.35
+    gr.inputs["From Max"].default_value = 0.65
+    gr.inputs["To Min"].default_value = 0.45
+    gr.inputs["To Max"].default_value = 1.0
+    L.new(n3.outputs["Fac"], gr.inputs["Value"])
+    grained = math('MULTIPLY', (40, 100))
+    L.new(mr.outputs["Result"], grained.inputs[0])
+    L.new(gr.outputs["Result"], grained.inputs[1])
+
+    a1 = math('MULTIPLY', (60, 250))
+    a2 = math('MULTIPLY', (240, 250), b=MOISTURE_MAX_ALPHA, clamp=True)
+    L.new(grained.outputs[0], a1.inputs[0])
+    L.new(intensity.outputs[0], a1.inputs[1])
+    L.new(a1.outputs[0], a2.inputs[0])
+
+    # Denser moisture scatters highlights more: roughness 0.2 (thin) .. 0.5.
+    rough = math('MULTIPLY_ADD', (240, -100), b=0.3)
+    rough.inputs[2].default_value = 0.2
+    L.new(mr.outputs["Result"], rough.inputs[0])
+
+    bsdf = N.new("ShaderNodeBsdfPrincipled")
+    bsdf.location = (440, 200)
+    bsdf.inputs["Base Color"].default_value = (0.86, 0.91, 0.96, 1.0)
+    bsdf.inputs["IOR"].default_value = 1.45
+    for sname in ("Specular IOR Level", "Specular"):
+        if sname in bsdf.inputs:
+            bsdf.inputs[sname].default_value = 0.5
+            break
+    L.new(rough.outputs[0], bsdf.inputs["Roughness"])
+    L.new(a2.outputs[0], bsdf.inputs["Alpha"])
+
+    out = N.new("ShaderNodeOutputMaterial")
+    out.name = "MoistureOutput"
+    out.location = (760, 200)
+    L.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+
+    # Alpha needs a blend mode in EEVEE; Cycles reads Principled alpha as-is.
+    if hasattr(mat, "surface_render_method"):
+        mat.surface_render_method = 'DITHERED'
+    elif hasattr(mat, "blend_method"):
+        try:
+            mat.blend_method = 'BLEND'
+        except TypeError:
+            pass
+    if hasattr(mat, "shadow_method"):
+        try:
+            mat.shadow_method = 'NONE'
+        except TypeError:
+            pass
+
+
+def _update_moisture_inputs(mat, p):
+    N = mat.node_tree.nodes
+    for node_name, v in (("MoistIntensity", p.moisture_intensity),
+                         ("MoistCoverage", p.moisture_coverage),
+                         ("MoistNoiseScale", p.moisture_noise_scale)):
+        node = N.get(node_name)
+        if node is not None:
+            node.outputs[0].default_value = v
+
+
+def ensure_moisture_material(p):
+    """Return the addon-owned moisture material, built once, values updated."""
+    mat = _find_flagged(bpy.data.materials, "_droplet_moisture")
+    if mat is None:
+        mat = bpy.data.materials.new(MOISTURE_MAT_NAME)   # never reuses a user's
+    mat.use_nodes = True
+    if (mat.get("_droplet_moisture") != MOISTURE_MAT_VERSION
+            or mat.node_tree.nodes.get("MoistureOutput") is None):
+        _build_moisture_nodes(mat)           # ours (flagged): safe to rebuild
+        mat["_droplet_moisture"] = MOISTURE_MAT_VERSION
+    _update_moisture_inputs(mat, p)
+    return mat
+
+
+def ensure_moisture_group(mat):
+    """Shared Geometry Nodes group: evaluated host surface pushed along its
+    normals by Distance, with the moisture material assigned. No mesh copy."""
+    ng = _find_flagged(bpy.data.node_groups, "_droplet_moisture_gn")
+    if ng is None:
+        ng = bpy.data.node_groups.new(MOISTURE_GROUP_NAME, 'GeometryNodeTree')
+        ng["_droplet_moisture_gn"] = True
+        s_host = _group_socket(ng, "Host", 'INPUT', 'NodeSocketObject')
+        s_dist = _group_socket(ng, "Distance", 'INPUT', 'NodeSocketFloat')
+        _group_socket(ng, "Geometry", 'OUTPUT', 'NodeSocketGeometry')
+        if hasattr(s_dist, "default_value"):
+            s_dist.default_value = 0.001
+        N, L = ng.nodes, ng.links
+        N.clear()
+        gin = N.new("NodeGroupInput")
+        gin.location = (-700, 0)
+        gout = N.new("NodeGroupOutput")
+        gout.location = (500, 0)
+        info = N.new("GeometryNodeObjectInfo")
+        info.transform_space = 'RELATIVE'   # shell sits at identity: world space
+        info.location = (-450, 100)
+        nrm = N.new("GeometryNodeInputNormal")
+        nrm.location = (-450, -150)
+        push = N.new("ShaderNodeVectorMath")
+        push.operation = 'SCALE'
+        push.location = (-250, -150)
+        setpos = N.new("GeometryNodeSetPosition")
+        setpos.location = (-30, 50)
+        setmat = N.new("GeometryNodeSetMaterial")
+        setmat.name = "MoistureSetMaterial"
+        setmat.location = (200, 50)
+        L.new(gin.outputs["Host"], info.inputs["Object"])
+        L.new(nrm.outputs["Normal"], push.inputs[0])
+        L.new(gin.outputs["Distance"], push.inputs["Scale"])
+        L.new(info.outputs["Geometry"], setpos.inputs["Geometry"])
+        L.new(push.outputs["Vector"], setpos.inputs["Offset"])
+        L.new(setpos.outputs["Geometry"], setmat.inputs["Geometry"])
+        L.new(setmat.outputs["Geometry"], gout.inputs["Geometry"])
+    setmat = ng.nodes.get("MoistureSetMaterial")
+    if setmat is not None:
+        setmat.inputs["Material"].default_value = mat
+    return ng
+
+
+def _gc_moisture_resources():
+    """Drop our shared group/material once no Moisture object remains."""
+    if any(o.get("is_droplets_moisture") for o in bpy.data.objects):
+        return
+    for ng in list(bpy.data.node_groups):
+        if ng.get("_droplet_moisture_gn"):
+            bpy.data.node_groups.remove(ng, do_unlink=True)
+    for m in list(bpy.data.materials):
+        if m.get("_droplet_moisture") and m.users == 0:
+            bpy.data.materials.remove(m, do_unlink=True)
+
+
+def remove_moisture(host=None):
+    """Remove Moisture shells for `host` (all of them if None). Returns count."""
+    n = 0
+    for o in list(bpy.data.objects):
+        if not o.get("is_droplets_moisture"):
+            continue
+        if host is not None and o.get("droplet_source") != host.name:
+            continue
+        me = o.data
+        bpy.data.objects.remove(o, do_unlink=True)
+        if me is not None and me.users == 0:
+            bpy.data.meshes.remove(me)
+        n += 1
+    _gc_moisture_resources()
+    return n
+
+
+def create_moisture_shell(context, p, host):
+    """Create the Moisture object for `host` (replacing any previous one)."""
+    if "interface" not in bpy.types.NodeTree.bl_rna.properties:
+        raise RuntimeError("the moisture shell needs Blender 4.0 or newer")
+    remove_moisture(host)
+    mat = ensure_moisture_material(p)
+    ng = ensure_moisture_group(mat)
+    dims = host.dimensions
+    size = max(dims.x, dims.y, dims.z)
+    dist = max(MOISTURE_OFFSET_FRACTION * (size if size > 0 else 1.0),
+               MOISTURE_OFFSET_MIN)
+
+    me = bpy.data.meshes.new("Moisture")        # empty: geometry comes from GN
+    obj = bpy.data.objects.new("Moisture", me)
+    try:
+        obj["is_droplets_moisture"] = True
+        obj["droplet_source"] = host.name
+        obj.visible_shadow = False              # haze must not shade the scene
+        context.collection.objects.link(obj)
+        mod = obj.modifiers.new("Moisture Shell", 'NODES')
+        mod.node_group = ng
+        ids = {i.name: i.identifier for i in ng.interface.items_tree
+               if i.item_type == 'SOCKET' and i.in_out == 'INPUT'}
+        mod[ids["Host"]] = host
+        mod[ids["Distance"]] = dist
+        obj.update_tag()
+    except BaseException:
+        _discard(obj, me, None)
+        raise
+    return obj
+
+
+def update_moisture(self, context):
+    mat = _find_flagged(bpy.data.materials, "_droplet_moisture")
+    if mat is not None and mat.node_tree is not None:
+        _update_moisture_inputs(mat, self)
 
 
 # ----------------------------------------------------------------------------
@@ -503,6 +892,56 @@ class DropletProps(bpy.types.PropertyGroup):
                     "from Density and surface area",
     )
     seed: IntProperty(name="Seed", default=1, min=0)
+    main_enable: BoolProperty(
+        name="Main Droplets", default=True,
+        description="Generate the main water beads (off for moisture or "
+                    "microdroplets only)",
+    )
+    moisture_enable: BoolProperty(
+        name="Base Moisture", default=False,
+        description="Add a separate Moisture shell object: faint cloudy haze "
+                    "that follows the target surface. Never touches the "
+                    "target's material",
+    )
+    moisture_intensity: FloatProperty(
+        name="Intensity", default=0.3, min=0.0, max=1.0,
+        description="Strength of the haze; keep low so it only supports the "
+                    "droplets",
+        update=update_moisture,
+    )
+    moisture_coverage: FloatProperty(
+        name="Coverage", default=0.6, min=0.0, max=1.0,
+        description="How much of the surface is hazy (0 none, 1 everywhere)",
+        update=update_moisture,
+    )
+    moisture_noise_scale: FloatProperty(
+        name="Noise Scale", default=15.0, min=0.5, max=500.0,
+        description="Patch size: higher = smaller, finer patches (per scene "
+                    "unit)",
+        update=update_moisture,
+    )
+    micro_enable: BoolProperty(
+        name="Microdroplets", default=False,
+        description="Add fine condensation: many tiny, flat-capped droplets "
+                    "with their own size range",
+    )
+    micro_density: FloatProperty(
+        name="Density", default=0.5, min=0.01, max=1.0,
+        description="Coverage of the surface by microdroplets",
+    )
+    micro_size: FloatProperty(
+        name="Size", default=0.35, min=0.05, max=1.0,
+        description="Largest microdroplet radius as a fraction of the main "
+                    "Min Radius",
+    )
+    micro_size_variation: FloatProperty(
+        name="Size Variation", default=0.6, min=0.0, max=0.95,
+        description="Spread between the smallest and largest microdroplets",
+    )
+    micro_max_count: IntProperty(
+        name="Micro Cap", default=6000, min=100, max=50000,
+        description="Upper limit on microdroplets (each is ~50 faces)",
+    )
     min_radius: FloatProperty(name="Min Radius", default=0.01, min=0.0001,
                               unit='LENGTH')
     max_radius: FloatProperty(name="Max Radius", default=0.05, min=0.0001,
@@ -711,10 +1150,11 @@ def resolve_source_object(context):
     obj = context.active_object
     if obj is None:
         return None, None
-    if obj.get("is_droplets_object"):
+    if obj.get("is_droplets_object") or obj.get("is_droplets_moisture"):
         src_name = obj.get("droplet_source", "")
         src_obj = bpy.data.objects.get(src_name) if src_name else None
-        if src_obj is not None and src_obj.type == 'MESH' and not src_obj.get("is_droplets_object"):
+        if src_obj is not None and src_obj.type == 'MESH' and not src_obj.get("is_droplets_object") \
+                and not src_obj.get("is_droplets_moisture"):
             return src_obj, None
         return None, (
             f"Active object '{obj.name}' is a generated Droplets mesh. "
@@ -1143,39 +1583,50 @@ class MeshBuffer:
 
     def __init__(self):
         self._chunks = []
-        self._groups = {}        # id(topology) -> (topology, [vertex bases])
+        self._groups = {}   # id(topology) -> (topology, [bases], [layers])
         self.vert_count = 0
 
-    def append(self, co, topo):
+    def append(self, co, topo, layer=0):
         co = np.asarray(co, dtype=np.float32)
         base = self.vert_count
         self._chunks.append(co)
         self.vert_count += len(co)
         entry = self._groups.get(id(topo))
         if entry is None:
-            entry = self._groups[id(topo)] = (topo, [])
+            entry = self._groups[id(topo)] = (topo, [], [])
         entry[1].append(base)
+        entry[2].append(layer)
         return base
 
-    def arrays(self):
+    def _build(self):
         if self._chunks:
             co = np.concatenate(self._chunks, axis=0)
         else:
             co = np.zeros((0, 3), dtype=np.float32)
-        faces = []
-        for topo, bases in self._groups.values():
+        faces, layers = [], []
+        for topo, bases, lays in self._groups.values():
             b = np.asarray(bases, dtype=np.int64)[:, None, None]
+            lay = np.asarray(lays, dtype=np.int32)
             for arr in (topo.tris, topo.quads):
                 if len(arr):
                     faces.extend((b + arr[None]).reshape(-1, arr.shape[1]).tolist())
+                    layers.append(np.repeat(lay, len(arr)))   # same face order
+        face_layer = (np.concatenate(layers) if layers
+                      else np.zeros(0, dtype=np.int32))
+        return co, faces, face_layer
+
+    def arrays(self):
+        co, faces, _layers = self._build()
         return co, faces
 
     def to_mesh(self, me, smooth=True):
-        co, faces = self.arrays()
+        co, faces, face_layer = self._build()
         me.from_pydata(co.tolist(), [], faces)
         if smooth and len(me.polygons):
             me.polygons.foreach_set(
                 "use_smooth", np.ones(len(me.polygons), dtype=np.bool_))
+        if len(face_layer) and face_layer.any() and len(me.polygons) == len(face_layer):
+            me.polygons.foreach_set("material_index", face_layer)
         me.update()
 
     def free(self):
@@ -1746,9 +2197,11 @@ def shortfall_message(stats):
     return f"{head}: the surface stopped providing sample positions."
 
 
-def iter_build_droplets(bm, sample, rng, p, stats, records=None, conform=None):
+def iter_build_droplets(bm, sample, rng, p, stats, records=None, conform=None,
+                        grid=None):
     """Generator yielding placed count after each droplet for modal slicing."""
-    grid = CollisionGrid(p.max_radius, p.spacing, footprint_bound(p))
+    if grid is None:
+        grid = CollisionGrid(p.max_radius, p.spacing, footprint_bound(p))
 
     def shape(pos, n, r, rng_):
         return make_footprint(pos, n, r, p, rng_)
@@ -1771,6 +2224,89 @@ def iter_build_droplets(bm, sample, rng, p, stats, records=None, conform=None):
 def generate_droplets(bm, sample, rng, p, stats, records=None, conform=None):
     for _ in iter_build_droplets(bm, sample, rng, p, stats, records, conform):
         pass
+
+
+# ----------------------------------------------------------------------------
+# Microdroplet layer (Stage 1)
+# ----------------------------------------------------------------------------
+class MicroPlan:
+    __slots__ = ("props", "rng", "sample", "stats")
+
+    def __init__(self, props, rng, sample, stats):
+        self.props, self.rng, self.sample, self.stats = props, rng, sample, stats
+
+
+def make_micro_plan(context, p, sampler, area):
+    """Microdroplet settings, own RNG stream and target count (None = off).
+
+    The RNG is separate so enabling microdroplets never changes where the
+    main droplets land for a given seed.
+    """
+    if not p.micro_enable:
+        return None
+    r_max = max(1e-5, p.min_radius * p.micro_size)
+    var = min(max(p.micro_size_variation, 0.0), 0.95)
+    mp = _PropsView(
+        p, min_radius=max(1e-6, r_max * (1.0 - var)), max_radius=r_max,
+        size_bias=MICRO_SIZE_BIAS, spacing=MICRO_SPACING,
+        density=p.micro_density, max_droplet_count=p.micro_max_count,
+        segments=MICRO_SEGMENTS, embed=MICRO_EMBED, height=1.0, streak=1.0,
+    )
+    count = calculate_target_count(area, mp)
+    if count <= 0:
+        return None
+    rng = random.Random(int(p.seed) * 7919 + 17)
+    if sampler is not None:
+        def sample(n):
+            return sampler.candidates(rng, n)
+    else:
+        def sample(n):
+            return surface_candidates(context, p, rng, n)
+    return MicroPlan(mp, rng, sample, PlacementStats(count))
+
+
+class _MicroGrid:
+    """Collision for microdroplets: against main droplets and each other.
+
+    Separate cell sizes keep the check cheap: thousands of tiny droplets in
+    the main grid's large cells would make every query scan hundreds.
+    """
+
+    def __init__(self, main_grid, mp):
+        self.main = main_grid
+        self.own = CollisionGrid(mp.max_radius, mp.spacing)
+
+    def collides(self, pos, r):
+        fp = sphere_footprint(pos, r)
+        return (self.main.collides_footprint(fp)
+                or self.own.collides_footprint(fp))
+
+    def add(self, pos, r):
+        self.own.add(pos, r)
+
+
+def iter_build_micro(bm, micro, main_grid):
+    mp, rng = micro.props, micro.rng
+    grid = _MicroGrid(main_grid, mp)
+    for pos, n, r in place_droplets(micro.sample, rng, mp, grid, micro.stats):
+        mp.height = rng.uniform(*MICRO_HEIGHT)
+        mp.streak = rng.uniform(1.0, MICRO_STREAK_MAX)
+        t, b = flow_basis(n, rng, math.pi)          # random in-plane rotation
+        # shortcut: no curvature conform; r is mm-scale so the sagitta is
+        # far below the embed depth. Upgrade if floating shows on tight curves.
+        co, topo = build_stagnant_droplet(bm, pos, t, b, n, r, mp, rng)
+        bm.append(co, topo, layer=LAYER_MICRO)
+        yield micro.stats.placed
+
+
+def iter_build_layers(bm, sample, rng, p, stats, micro=None, conform=None):
+    """Main droplets, then microdroplets avoiding them. Yields per droplet."""
+    main_grid = CollisionGrid(p.max_radius, p.spacing, footprint_bound(p))
+    for _ in iter_build_droplets(bm, sample, rng, p, stats, None, conform,
+                                 grid=main_grid):
+        yield stats.placed
+    if micro is not None:
+        yield from iter_build_micro(bm, micro, main_grid)
 
 
 # ----------------------------------------------------------------------------
@@ -2145,6 +2681,62 @@ def _select_result_keep_source_active(context, obj, src_obj):
 # ----------------------------------------------------------------------------
 # Operators (Modal with Progress + ESC Cancel, plus Synchronous Execute)
 # ----------------------------------------------------------------------------
+def _finish_layers(context, op, p, bm, src_obj, stats, micro):
+    """Create the Droplets object (if anything was placed) and Moisture shell.
+
+    Returns (droplets_obj_or_None, shell_or_None, main_material_or_None).
+    A failure while building the Droplets object is rolled back and re-raised;
+    a failure of the optional moisture shell only warns.
+    """
+    micro_placed = micro.stats.placed if micro is not None else 0
+    me = obj = mat = None
+    if stats.placed + micro_placed > 0:
+        try:
+            me = bpy.data.meshes.new("Droplets")
+            bm.to_mesh(me)
+            obj = bpy.data.objects.new("Droplets", me)
+            _tag_droplets_object(obj, src_obj)
+            context.collection.objects.link(obj)
+            if p.add_material:
+                mat = build_material(p)                     # slot 0: main
+                me.materials.append(mat)
+                if micro_placed:
+                    me.materials.append(build_micro_material(p))   # slot 1
+        except BaseException:
+            _discard(obj, me, None, op=op)
+            raise
+
+    shell = None
+    if p.moisture_enable:
+        if src_obj is None:
+            op.report({'WARNING'},
+                      "Base moisture needs a mesh target; skipped on the "
+                      "fallback plane")
+        else:
+            try:
+                shell = create_moisture_shell(context, p, src_obj)
+            except Exception as exc:
+                _log.warning("Moisture shell failed: %s", exc)
+                op.report({'WARNING'}, f"Moisture shell failed: {exc}")
+    return obj, shell, mat
+
+
+def _layer_summary(stats, micro, shell):
+    parts = []
+    if stats.requested:
+        parts.append(f"{stats.placed} droplets")
+    if micro is not None:
+        parts.append(f"{micro.stats.placed} microdroplets")
+    if shell is not None:
+        parts.append("a moisture shell")
+    return "Created " + (", ".join(parts) if parts else "nothing")
+
+
+def _nothing_to_do(p, src_obj, main_count, micro):
+    return (main_count == 0 and micro is None
+            and not (p.moisture_enable and src_obj is not None))
+
+
 class DROPLETS_OT_generate(bpy.types.Operator):
     bl_idname = "droplets.generate"
     bl_label = "Generate Droplets"
@@ -2155,6 +2747,7 @@ class DROPLETS_OT_generate(bpy.types.Operator):
     _bm = None
     _gen = None
     _stats = None
+    _micro = None
     _src_obj = None
     _finished = False
 
@@ -2168,28 +2761,22 @@ class DROPLETS_OT_generate(bpy.types.Operator):
             self._bm.free()
             self._bm = None
         self._gen = None
+        self._micro = None
 
     def _finalize(self, context):
         p = context.scene.droplet_props
-        placed = self._stats.placed
-        p.diag_placed_count = placed
-        if placed == 0:
+        stats, micro = self._stats, self._micro
+        p.diag_placed_count = stats.placed
+        placed = stats.placed + (micro.stats.placed if micro is not None else 0)
+        if placed == 0 and not (p.moisture_enable and self._src_obj is not None):
             self._cleanup_modal(context)
             self.report({'ERROR'}, "Could not sample the surface")
             return {'CANCELLED'}
 
-        me = obj = mat = None
         try:
-            me = bpy.data.meshes.new("Droplets")
-            self._bm.to_mesh(me)
-            obj = bpy.data.objects.new("Droplets", me)
-            _tag_droplets_object(obj, self._src_obj)
-            context.collection.objects.link(obj)
-            if p.add_material:
-                mat = build_material(p)
-                me.materials.append(mat)
+            obj, shell, mat = _finish_layers(
+                context, self, p, self._bm, self._src_obj, stats, micro)
         except BaseException:
-            _discard(obj, me, None, op=self)
             self._cleanup_modal(context)
             raise
 
@@ -2198,12 +2785,14 @@ class DROPLETS_OT_generate(bpy.types.Operator):
         if mat is not None:
             _apply_eevee_if_requested(self, context.scene, mat, p)
 
-        _select_result_keep_source_active(context, obj, self._src_obj)
+        result = obj if obj is not None else shell
+        if result is not None:
+            _select_result_keep_source_active(context, result, self._src_obj)
 
-        if self._stats.reached:
-            self.report({'INFO'}, f"Created {placed} droplets")
+        if stats.reached:
+            self.report({'INFO'}, _layer_summary(stats, micro, shell))
         else:
-            self.report({'WARNING'}, shortfall_message(self._stats))
+            self.report({'WARNING'}, shortfall_message(stats))
         return {'FINISHED'}
 
     def invoke(self, context, event):
@@ -2222,25 +2811,34 @@ class DROPLETS_OT_generate(bpy.types.Operator):
 
         rng = random.Random(p.seed)
         sample, sampler = surface_sampler_pair(context, p, rng, target_obj=src_obj)
-        target_count, _area = resolve_target_count(sampler, p)
+        target_count, area = resolve_target_count(sampler, p)
         if target_count <= 0:
             self.report({'ERROR'}, "Could not sample the surface")
             return {'CANCELLED'}
 
+        main_count = target_count if p.main_enable else 0
+        micro = make_micro_plan(context, p, sampler, area)
+        if _nothing_to_do(p, src_obj, main_count, micro):
+            self.report({'ERROR'}, "Nothing to generate: enable Main Droplets, "
+                                   "Microdroplets or Base Moisture")
+            return {'CANCELLED'}
+
         self._src_obj = src_obj
-        self._stats = PlacementStats(target_count)
+        self._stats = PlacementStats(main_count)
+        self._micro = micro
         self._bm = MeshBuffer()
         conform = (
             sampler.conform_coords
             if (sampler is not None and p.conform_surface)
             else None
         )
-        self._gen = iter_build_droplets(
-            self._bm, sample, rng, p, self._stats, conform=conform
+        self._gen = iter_build_layers(
+            self._bm, sample, rng, p, self._stats, micro, conform=conform
         )
 
         wm = context.window_manager
-        wm.progress_begin(0, target_count)
+        wm.progress_begin(
+            0, max(1, main_count + (micro.stats.requested if micro else 0)))
         self._timer = wm.event_timer_add(0.005, window=context.window)
         wm.modal_handler_add(self)
         return {'RUNNING_MODAL'}
@@ -2263,7 +2861,9 @@ class DROPLETS_OT_generate(bpy.types.Operator):
                 self._cleanup_modal(context)
                 raise
 
-            context.window_manager.progress_update(self._stats.placed)
+            micro_placed = self._micro.stats.placed if self._micro else 0
+            context.window_manager.progress_update(
+                self._stats.placed + micro_placed)
             if done:
                 return self._finalize(context)
         return {'RUNNING_MODAL'}
@@ -2281,52 +2881,70 @@ class DROPLETS_OT_generate(bpy.types.Operator):
 
         rng = random.Random(p.seed)
         sample, sampler = surface_sampler_pair(context, p, rng, target_obj=src_obj)
-        target_count, _area = resolve_target_count(sampler, p)
+        target_count, area = resolve_target_count(sampler, p)
         if target_count <= 0:
             self.report({'ERROR'}, "Could not sample the surface")
             return {'CANCELLED'}
 
-        stats = PlacementStats(target_count)
+        main_count = target_count if p.main_enable else 0
+        micro = make_micro_plan(context, p, sampler, area)
+        if _nothing_to_do(p, src_obj, main_count, micro):
+            self.report({'ERROR'}, "Nothing to generate: enable Main Droplets, "
+                                   "Microdroplets or Base Moisture")
+            return {'CANCELLED'}
+
+        stats = PlacementStats(main_count)
         bm = MeshBuffer()
-        me = obj = mat = None
         try:
             conform = (
                 sampler.conform_coords
                 if (sampler is not None and p.conform_surface)
                 else None
             )
-            generate_droplets(bm, sample, rng, p, stats, conform=conform)
+            for _ in iter_build_layers(bm, sample, rng, p, stats, micro,
+                                       conform=conform):
+                pass
 
-            placed = stats.placed
-            p.diag_placed_count = placed
-            if placed == 0:
+            p.diag_placed_count = stats.placed
+            placed = stats.placed + (micro.stats.placed if micro else 0)
+            if placed == 0 and not (p.moisture_enable and src_obj is not None):
                 self.report({'ERROR'}, "Could not sample the surface")
                 return {'CANCELLED'}
 
-
-            me = bpy.data.meshes.new("Droplets")
-            bm.to_mesh(me)
-            obj = bpy.data.objects.new("Droplets", me)
-            _tag_droplets_object(obj, src_obj)
-            context.collection.objects.link(obj)
-            if p.add_material:
-                mat = build_material(p)
-                me.materials.append(mat)
-        except BaseException:
-            _discard(obj, me, None, op=self)
-            raise
+            obj, shell, mat = _finish_layers(
+                context, self, p, bm, src_obj, stats, micro)
         finally:
             bm.free()
 
         if mat is not None:
             _apply_eevee_if_requested(self, context.scene, mat, p)
 
-        _select_result_keep_source_active(context, obj, src_obj)
+        result = obj if obj is not None else shell
+        if result is not None:
+            _select_result_keep_source_active(context, result, src_obj)
 
         if stats.reached:
-            self.report({'INFO'}, f"Created {placed} droplets")
+            self.report({'INFO'}, _layer_summary(stats, micro, shell))
         else:
             self.report({'WARNING'}, shortfall_message(stats))
+        return {'FINISHED'}
+
+
+class DROPLETS_OT_remove_moisture(bpy.types.Operator):
+    bl_idname = "droplets.remove_moisture"
+    bl_label = "Remove Moisture"
+    bl_description = ("Delete the Moisture shell of the target mesh (every "
+                      "Moisture shell if no mesh is targeted) and its "
+                      "generated resources. Your own materials are untouched")
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        src_obj, _err = resolve_source_object(context)
+        n = remove_moisture(src_obj)
+        if n == 0:
+            self.report({'INFO'}, "No Moisture shell to remove")
+            return {'CANCELLED'}
+        self.report({'INFO'}, f"Removed {n} Moisture shell(s)")
         return {'FINISHED'}
 
 
@@ -2607,6 +3225,7 @@ class DROPLETS_PT_panel(bpy.types.Panel):
         gen_box = layout.box()
         gen_box.label(text="Generation", icon='MOD_PARTICLES')
         col = gen_box.column(align=True)
+        col.prop(p, "main_enable")
         col.prop(p, "density", slider=True)
         col.prop(p, "spacing")
         col.prop(p, "clustering", slider=True)
@@ -2643,6 +3262,55 @@ class DROPLETS_PT_size(bpy.types.Panel):
         col.prop(p, "min_radius")
         col.prop(p, "max_radius")
         col.prop(p, "size_bias")
+
+
+class DROPLETS_PT_condensation(bpy.types.Panel):
+    bl_label = "Condensation"
+    bl_idname = "DROPLETS_PT_condensation"
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category = "Droplets"
+    bl_parent_id = "DROPLETS_PT_panel"
+    bl_options = {'DEFAULT_CLOSED'}
+
+    def draw_header(self, context):
+        self.layout.prop(context.scene.droplet_props, "moisture_enable", text="")
+
+    def draw(self, context):
+        layout = self.layout
+        layout.use_property_split = True
+        layout.use_property_decorate = False
+        p = context.scene.droplet_props
+        col = layout.column(align=True)
+        col.active = p.moisture_enable
+        col.prop(p, "moisture_intensity", slider=True)
+        col.prop(p, "moisture_coverage", slider=True)
+        col.prop(p, "moisture_noise_scale")
+        layout.operator("droplets.remove_moisture", icon='TRASH')
+
+
+class DROPLETS_PT_microdroplets(bpy.types.Panel):
+    bl_label = "Microdroplets"
+    bl_idname = "DROPLETS_PT_microdroplets"
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category = "Droplets"
+    bl_parent_id = "DROPLETS_PT_panel"
+    bl_options = {'DEFAULT_CLOSED'}
+
+    def draw_header(self, context):
+        self.layout.prop(context.scene.droplet_props, "micro_enable", text="")
+
+    def draw(self, context):
+        layout = self.layout
+        layout.use_property_split = True
+        layout.use_property_decorate = False
+        p = context.scene.droplet_props
+        col = layout.column(align=True)
+        col.active = p.micro_enable
+        col.prop(p, "micro_density", slider=True)
+        col.prop(p, "micro_size")
+        col.prop(p, "micro_size_variation", slider=True)
 
 
 class DROPLETS_PT_behaviour_shape(bpy.types.Panel):
@@ -2795,6 +3463,7 @@ class DROPLETS_PT_advanced(bpy.types.Panel):
         geom_box = layout.box()
         geom_box.label(text="Geometry & Limits", icon='PREFERENCES')
         geom_box.prop(p, "max_droplet_count")
+        geom_box.prop(p, "micro_max_count")
         geom_box.prop(p, "conform_surface")
         geom_box.prop(p, "segments")
         jitter_row = geom_box.row()
@@ -2812,8 +3481,11 @@ classes = (
     DROPLETS_OT_generate,
     DROPLETS_OT_generate_animation,
     DROPLETS_OT_apply_material,
+    DROPLETS_OT_remove_moisture,
     DROPLETS_PT_panel,
     DROPLETS_PT_size,
+    DROPLETS_PT_condensation,
+    DROPLETS_PT_microdroplets,
     DROPLETS_PT_behaviour_shape,
     DROPLETS_PT_materials,
     DROPLETS_PT_animation,
