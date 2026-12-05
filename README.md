@@ -27,7 +27,7 @@ I'm open to freelance 3D visualization work and remote internships. See [Contact
 | Project | Category | Tools | Status | Preview |
 |---|---|---|---|---|
 | [**RED**: energy drink on ice](projects/redbull-drink/) | Product visualization | Blender 5.2, Cycles, Geometry Nodes | ✅ Complete | [![RED](projects/redbull-drink/renders/thumbnail.jpg)](projects/redbull-drink/) |
-| [**EXO**: procedural exoplanet](projects/exo-planet/render/) | Space / procedural shading | Blender 5.2, Cycles, shader nodes | ✅ Complete | [!exo-planet](projects/exo-planets/exoplanet.png)](projects/exo-planets/) |
+| [**EXO**: procedural exoplanet](projects/exo-planet/render/) | Space / procedural shading | Blender 5.2, Cycles, shader nodes | ✅ Complete | [![EXO](projects/exo-planet/render/exoplanet.png)](projects/exo-planet/render/) |
 | [**Droplet Generator**](projects/droplet-generator/) | Procedural tool | Python (`bpy`), Cycles | 🚧 In progress | _render coming_ |
 
 New projects are scaffolded with [`scripts/utils/new_project.py`](scripts/utils/new_project.py).
