@@ -27,18 +27,30 @@ I'm open to freelance 3D visualization work and remote internships. See [Contact
 | Project | Category | Tools | Status | Preview |
 |---|---|---|---|---|
 | [**RED**: energy drink on ice](projects/redbull-drink/) | Product visualization | Blender 5.2, Cycles, Geometry Nodes | ✅ Complete | [![RED](projects/redbull-drink/renders/thumbnail.jpg)](projects/redbull-drink/) |
+| [**EXO**: procedural exoplanet](projects/exo-planet/render/) | Space / procedural shading | Blender 5.2, Cycles, shader nodes | ✅ Complete | _thumbnail coming_ |
 | [**Droplet Generator**](projects/droplet-generator/) | Procedural tool | Python (`bpy`), Cycles | 🚧 In progress | _render coming_ |
 
 New projects are scaffolded with [`scripts/utils/new_project.py`](scripts/utils/new_project.py).
 
 ## Tools
 
-| Script | What it does |
-|---|---|
-| [`droplet_generator.py`](scripts/blender/droplet_generator.py) | Scatters non-overlapping, area-weighted water droplets over any mesh |
-| [`new_project.py`](scripts/utils/new_project.py) | Creates a project folder with the standard subfolders and README template |
+| Tool | What it does | Status |
+|---|---|---|
+| [**Droplet Generator**](addon/blender/) (v1.2.1) | Blender add-on that scatters collision-aware water droplets over any mesh: stagnant, flowing, and micro-condensation layers, with a procedural water material. Source: [`droplet_generator.py`](addon/blender/droplet-gen/main%20file/droplet_generator.py) | 🚧 In progress |
+| [`new_project.py`](scripts/utils/new_project.py) | Creates a project folder with the standard subfolders and README template | ✅ Stable |
 
-Full index and usage: [`scripts/`](scripts/).
+The add-on has its own pure-Python test suite and Blender stubs under [`addon/blender/droplet-gen/`](addon/blender/droplet-gen/) so it can be tested without opening Blender. Script index and usage: [`scripts/`](scripts/).
+
+## Learning notes
+
+Long-form Blender guides I wrote while learning, in [`docs/MODULE/`](docs/MODULE/):
+
+- [3D modelling](docs/MODULE/blender-3d-modelling-guide.md)
+- [UV mapping and texturing](docs/MODULE/blender-uv-mapping-and-texturing.md)
+- [Animation and motion design](docs/MODULE/blender-animation-motion-design-guide.md)
+- [Compositing and post-production](docs/MODULE/blender-compositing-post-production-guide.md)
+
+Shader reference notes are in [`materials/`](materials/) (Principled BSDF, Metallic BSDF, Principled Volume).
 
 ## Stack
 
@@ -62,29 +74,28 @@ Full index and usage: [`scripts/`](scripts/).
 │
 ├── projects/               # One folder per project (kebab-case)
 │   ├── _template/          # README template used by new_project.py
-│   ├── redbull-drink/
-│   │   ├── README.md
-│   │   ├── source/         # .blend scene (LFS)
-│   │   └── renders/        # thumbnail.jpg + final-4k.png (LFS)
-│   └── droplet-generator/
-│       ├── README.md
-│       ├── source/
-│       └── renders/
+│   ├── redbull-drink/      # README.md, renders/
+│   ├── exo-planet/         # render/ (README.md + final render)
+│   └── droplet-generator/  # README.md, source/, renders/
 │
-├── scripts/                # Automation, grouped by software
-│   ├── blender/
+├── addon/blender/          # Blender add-ons
+│   └── droplet-gen/        # main file/, flow/, stubs/, test/, validation/, patches/, archive/
+│
+├── scripts/                # Standalone automation
 │   ├── resolve/
 │   └── utils/
 │
+├── docs/                   # Workflow notes, learning guides, README images
+│   ├── workflow.md
+│   ├── MODULE/             # Blender guides
+│   └── images/hero.jpg
+│
+├── materials/              # Shader reference notes
 ├── assets/                 # Reusable models and props (empty for now)
-├── materials/              # Reusable materials and node groups (empty for now)
-├── presets/                # Render, export, and color presets (empty for now)
-└── docs/                   # Workflow notes and README images
-    ├── workflow.md
-    └── images/hero.jpg
+└── presets/                # Render, export, and color presets (empty for now)
 ```
 
-Each project follows the same layout: `README.md`, `source/`, `renders/`, and, where needed, `exports/`, `references/`, `textures/`, `post/`.
+Each project follows the same layout: `README.md`, `source/`, `renders/`, and, where needed, `exports/`, `references/`, `textures/`, `post/`. Large `.blend` scenes are kept out of the repo or stored with Git LFS; each project README says where to find them.
 
 ## Getting started
 
@@ -95,10 +106,18 @@ cd 3D-PORTFOLIO
 ```
 
 1. Open a project's README under [`projects/`](projects/).
-2. Open the `.blend` in `source/` with Blender 5.x.
+2. Open the `.blend` with Blender 5.x if the project includes one.
 3. If textures look missing: **File → External Data → Find Missing Files**.
 
 > Large binaries are stored with Git LFS. If a `.blend` is a tiny text file, run `git lfs pull`.
+
+**Running the Droplet Generator tests** (no Blender needed):
+
+```bash
+cd addon/blender/droplet-gen
+pip install pytest numpy
+python -m pytest test
+```
 
 ## Conventions
 
@@ -112,9 +131,11 @@ Process notes: [`docs/workflow.md`](docs/workflow.md).
 
 ## Roadmap
 
+- [ ] Fix the Droplet Generator test stubs so the full suite runs
 - [ ] Render and commit the Droplet Generator demo scene and thumbnail
-- [ ] Add render settings (samples, denoiser, render time) to the RED README
-- [ ] Add `batch_render.py` to `scripts/blender/`
+- [ ] Add render settings (samples, denoiser, render time) to the RED and EXO READMEs
+- [ ] Add a thumbnail for EXO
+- [ ] Add `batch_render.py` to `scripts/`
 - [ ] Add 3–5 reusable materials to `materials/`
 - [ ] Record a turntable for each project
 - [ ] Add an animation or product-ad project
