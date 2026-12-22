@@ -1,3 +1,5 @@
+![materials](../docs/images/materials.svg)
+
 # Materials
 
 Reusable materials, shaders, and node groups. _Empty for now; see the roadmap in the main README._
