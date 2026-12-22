@@ -1,3 +1,5 @@
+![tools](../../../docs/images/tools.svg)
+
 <h1 align="center">Droplet Generator</h1>
 <p align="center"><b>Procedural water droplets and condensation for Blender.</b></p>
 
