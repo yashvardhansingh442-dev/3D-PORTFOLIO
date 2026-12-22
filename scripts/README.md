@@ -1,4 +1,4 @@
-[← Portfolio](../../README.md) &nbsp;/&nbsp; [Scripts](../README.md) &nbsp;/&nbsp; **DaVinci Resolve Scripts**
+[← Portfolio](../README.md) &nbsp;/&nbsp; [Scripts](../README.md) &nbsp;/&nbsp; **DaVinci Resolve Scripts**
 
 # DaVinci Resolve Scripts
 
