@@ -6,6 +6,7 @@ A cinematic 3D product shot of an energy drink can resting on a bed of crystal-c
 
 ![Final render](../../docs/images/hero.jpg)
 
+
 > **Resolution:** 3840 × 2160 (4K UHD) · **Renderer:** Cycles (OptiX) · **Blender:** 5.2 · Preview: [`renders/thumbnail.jpg`](renders/thumbnail.jpg) · Hero: [`docs/images/hero.jpg`](../../docs/images/hero.jpg)
 
 ---
@@ -38,7 +39,6 @@ This project is a product-ad style study built to practice the things that make 
 - **Lighting:** 6+ area lights and HDRI-based environment lighting
 - **Shading:** Principled BSDF–based materials for metal, glass/ice, and water droplets
 - **Procedural work:** Geometry Nodes for the droplet distribution
-- **Render samples / denoiser / render time:** _add your numbers here_
 - **Hardware:** NVIDIA RTX 4050
 
 ## Files
