@@ -4,7 +4,7 @@
 
 <br>
 
-`00 ENTRANCE` &nbsp;·&nbsp; [01 · Portfolio](#01--portfolio-dossier) &nbsp;·&nbsp; [02 · Selected Work](#02--selected-work) &nbsp;·&nbsp; [03 · Volumetric &amp; Node Lab](#03--volumetric--node-lab) &nbsp;·&nbsp; [04 · Pipeline](#04--pipeline--stack) &nbsp;·&nbsp; [05 · Archive](#05--shader-library--notes) &nbsp;·&nbsp; [06 · Contact](#06--contact)
+`00 ENTRANCE` &nbsp;·&nbsp; [01 · Portfolio](#01--portfolio-dossier) &nbsp;·&nbsp; [02 · Selected Work](#02--selected-work) &nbsp;·&nbsp; [03 · Volumetric &amp; Node Lab](#03--volumetric--node-lab) &nbsp;·&nbsp; [04 · Pipeline](#04--pipeline--stack) &nbsp;·&nbsp; [05 · Archive](#05--shader-library--notes) &nbsp;·&nbsp; [06 · Architecture](#06--repository-architecture--quickstart) &nbsp;·&nbsp; [07 · Contact](#07--contact--licensing)
 
 </div>
 
