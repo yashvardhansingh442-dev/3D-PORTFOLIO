@@ -31,7 +31,7 @@ New projects are scaffolded with [`scripts/utils/new_project.py`](scripts/utils/
 
 | Tool | What it does | Status |
 |---|---|---|
-| [**Droplet Generator**](addon/blender/) (v1.2.1) | Blender add-on that scatters collision-aware water droplets over any mesh: stagnant, flowing, and micro-condensation layers, with a procedural water material. Source: [`droplet_generator.py`](addon/blender/droplet-gen/main%20file/droplet_generator.py) | 🚧 In progress |
+| [**Droplet Generator**](addon/blender/) (v1.4.1) | Blender add-on that scatters collision-aware water droplets over any mesh: stagnant, flowing, and micro-condensation layers, with a procedural water material. Source: [`droplet_generator.py`](addon/blender/droplet-gen/main%20file/droplet_generator.py) | 🚧 In progress |
 | [`new_project.py`](scripts/utils/new_project.py) | Creates a project folder with the standard subfolders and README template | ✅ Stable |
 
 The add-on has its own pure-Python test suite and Blender stubs under [`addon/blender/droplet-gen/`](addon/blender/droplet-gen/) so it can be tested without opening Blender. Script index and usage: [`scripts/`](scripts/).
@@ -88,7 +88,7 @@ Shader reference notes are in [`materials/`](materials/) (Principled BSDF, Metal
 │   └── images/             # Site art and renders
 │
 ├── materials/              # Shader reference notes
-├── assets/                 # Reusable models and props (empty for now)
+├── assets/                 # Visual SVG badges, section headers, and card artwork
 └── presets/                # Render, export, and color presets (empty for now)
 ```
 
