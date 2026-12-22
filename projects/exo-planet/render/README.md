@@ -1,10 +1,23 @@
-# 🪐 EXO — Procedural Exoplanet (Blender / Cycles)
+<div align="center">
+
+[![Portfolio](https://img.shields.io/badge/←_PORTFOLIO-060709?style=for-the-badge)](../../../README.md)
+[![Projects](https://img.shields.io/badge/ALL_PROJECTS-060709?style=for-the-badge)](../../README.md)
+![Category](https://img.shields.io/badge/02-PROCEDURAL_SHADING-ff3b1d?style=for-the-badge)
+![Engine](https://img.shields.io/badge/CYCLES-9:16_ORBITAL-060709?style=for-the-badge)
+
+</div>
+
+# 02 // EXO — Procedural Exoplanet
 
 A cinematic, fully procedural rust-and-salt exoplanet floating in a star field, lit by a single hard sun with a faint cold blue fill. The planet surface, cloud shell, and star field are all generated with shader nodes (no image textures on the planet), and the final frame is rendered in portrait 4K-class resolution with Cycles.
 
-![Final render](https://github.com/yashvardhansingh442-dev/3D-PORTFOLIO/blob/ef82061c3fceafa5f804d18aeb6ac6f9795b5603/projects/exo-planet/render/exoplanet.png)
+![Final render](exoplanet.png)
 
-> **Resolution:** 2160 × 3840 (9:16 portrait) · **Renderer:** Cycles (GPU) · **Blender:** 5.2 · Full-resolution render: [`renders/exoplanet.png`](renders/exoplanet.png)
+> **Resolution:** 2160 × 3840 (9:16 portrait) · **Renderer:** Cycles (GPU) · **Blender:** 5.2 · Full-resolution render: [`exoplanet.png`](exoplanet.png)
+
+<div align="center">
+<img src="../../../assets/cloud.svg" alt="Procedural atmosphere & cloud shell motif" width="100%">
+</div>
 
 ---
 
@@ -89,4 +102,4 @@ This is a personal, non-commercial portfolio and learning project. The planet is
 
 ## License
 
-Scene file and render: all rights reserved, see [LICENSE-ARTWORK.md](../../LICENSE-ARTWORK.md). Shared for portfolio and learning purposes only. Third-party assets (the space station model) remain under their original licences.
+Scene file and render: all rights reserved, see [LICENSE-ARTWORK.md](../../../LICENSE-ARTWORK.md). Shared for portfolio and learning purposes only. Third-party assets (the space station model) remain under their original licences.

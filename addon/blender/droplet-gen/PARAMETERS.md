@@ -1,8 +1,16 @@
+<div align="center">
+
+[![Portfolio](https://img.shields.io/badge/←_PORTFOLIO-060709?style=for-the-badge)](../../../README.md)
+[![Add-on](https://img.shields.io/badge/DROPLET_GEN-README-ff3b1d?style=for-the-badge)](README.md)
+[![Dev Guide](https://img.shields.io/badge/DEV_GUIDE-060709?style=for-the-badge)](DEVELOPER.md)
+
+</div>
+
 # Settings reference
 
 Every setting in Droplet Generator, in the order it appears in the **Droplets** sidebar panel (3D Viewport → **N** → **Droplets**).
 
-Back to the [README](../README.md). For Python property names, see the [developer guide](DEVELOPER.md#property-reference).
+Back to the [README](README.md). For Python property names, see the [developer guide](DEVELOPER.md#property-reference).
 
 **Reading the tables:** *Range* is the slider limit. Settings marked ◇ only appear when a related option is turned on.
 

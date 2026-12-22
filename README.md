@@ -1,102 +1,118 @@
 <div align="center">
 
-![Yash Vardhan Singh, 3D portfolio](docs/images/banner.svg)
+![Yash Vardhan Singh — Portfolio](assets/cover.svg)
 
-[Projects](#projects) &nbsp; [Tools](#tools) &nbsp; [Learning notes](#learning-notes) &nbsp; [Contact](#contact)
+<br>
+
+[![Projects](https://img.shields.io/badge/01-PROJECTS-060709?style=for-the-badge)](#projects)
+[![Tools](https://img.shields.io/badge/02-TOOLS-060709?style=for-the-badge)](#tools)
+[![Process](https://img.shields.io/badge/03-PROCESS-ff3b1d?style=for-the-badge)](#process)
+[![Materials](https://img.shields.io/badge/04-MATERIALS-060709?style=for-the-badge)](#learning-notes)
+[![Contact](https://img.shields.io/badge/05-CONTACT-060709?style=for-the-badge)](#contact)
 
 </div>
 
 ---
 
-## About
+![About](assets/bio.svg)
 
-A mechanical engineering student's 3D lab: finished projects with process breakdowns, plus the Python tools I write to speed up Blender work. Every project folder has its own README covering goal, tools, settings, and lessons learned.
+> A mechanical engineering student's 3D lab — finished Cycles product renders, procedural planetary worlds, and the Python (`bpy`) tools I build to make Blender work faster and more expressive.
 
-I'm open to freelance 3D visualization work and remote internships. See [Contact](#contact).
+Open to **freelance 3D visualization** and **remote technical-art internships**. Reach out via [Contact](#contact).
 
-## Projects
+---
+
+![Projects](assets/projects.svg)
 
 <table>
 <tr>
-<td width="50%" valign="top"><a href="projects/redbull-drink/"><img src="projects/redbull-drink/renders/thumbnail.jpg" alt="RED: energy drink on ice"></a><br><b>RED: energy drink on ice</b><br>Product visualization with Cycles and Geometry Nodes.</td>
-<td width="50%" valign="top"><a href="projects/exo-planet/render/"><img src="docs/images/exo-card.jpg" alt="EXO: procedural exoplanet"></a><br><b>EXO: procedural exoplanet</b><br>Procedural shading with Cycles shader nodes.</td>
+<td width="50%" valign="top">
+<a href="projects/redbull-drink/">
+<img src="projects/redbull-drink/renders/thumbnail.jpg" alt="RED: energy drink on ice">
+</a>
+<br><br>
+<b>01 / RED — Energy Drink on Ice</b><br>
+<sub>4K product visualization split between a hot red key and a cold cyan key. Cycles GPU, refractive ice, and Geometry Nodes condensation.</sub>
+<br><br>
+<a href="projects/redbull-drink/"><code>Read breakdown →</code></a>
+</td>
+<td width="50%" valign="top">
+<a href="projects/exo-planet/render/">
+<img src="docs/images/exo-card.jpg" alt="EXO: procedural exoplanet">
+</a>
+<br><br>
+<b>02 / EXO — Procedural Exoplanet</b><br>
+<sub>9:16 orbital study built with layered Noise, Voronoi, and Layer Weight shader nodes. Zero image textures on the planet surface.</sub>
+<br><br>
+<a href="projects/exo-planet/render/"><code>Read breakdown →</code></a>
+</td>
 </tr>
 </table>
 
-**In progress:** [Droplet Generator](projects/droplet-generator/), a procedural Python tool. Render coming.
+**03 / In Progress:** [**Droplet Generator**](projects/droplet-generator/) — a collision-aware procedural condensation &amp; rain-trail add-on for Blender.
 
-New projects are scaffolded with [`scripts/utils/new_project.py`](scripts/utils/new_project.py).
+---
 
-## Tools
+![Process](assets/process.svg)
+
+> *Order first, expression second.* Every piece moves from **Reference → Block out → Shade → Light → Render**, documented in [`docs/workflow.md`](docs/workflow.md).
+
+---
+
+![Tools](assets/tools.svg)
 
 | Tool | What it does | Status |
 |---|---|---|
-| [**Droplet Generator**](addon/blender/) (v1.2.1) | Blender add-on that scatters collision-aware water droplets over any mesh: stagnant, flowing, and micro-condensation layers, with a procedural water material. Source: [`droplet_generator.py`](addon/blender/droplet-gen/main%20file/droplet_generator.py) | 🚧 In progress |
-| [`new_project.py`](scripts/utils/new_project.py) | Creates a project folder with the standard subfolders and README template | ✅ Stable |
+| [**Droplet Generator**](addon/blender/) (`v1.4.1`) | Collision-aware Blender add-on for stagnant beads, micro-condensation, flowing trails, and cold haze. Source: [`droplet_generator.py`](addon/blender/droplet-gen/main%20file/droplet_generator.py) | 🚧 In progress |
+| [`new_project.py`](scripts/utils/new_project.py) | Scaffolds a new project folder with standard subfolders and README template | ✅ Stable |
+| [`check_links.py`](scripts/utils/check_links.py) | Verifies all relative Markdown &amp; HTML links across the repo | ✅ Stable |
 
-The add-on has its own pure-Python test suite and Blender stubs under [`addon/blender/droplet-gen/`](addon/blender/droplet-gen/) so it can be tested without opening Blender. Script index and usage: [`scripts/`](scripts/).
+<div align="center">
+<img src="assets/graph.svg" alt="Procedural node graph" width="48%">
+<img src="assets/tree.svg" alt="Procedural branching telemetry" width="48%">
+</div>
 
-## Learning notes
+The add-on includes pure-Python Blender stubs and unit tests under [`addon/blender/droplet-gen/`](addon/blender/droplet-gen/). See [`scripts/`](scripts/) for standalone pipeline utilities.
 
-Long-form Blender guides I wrote while learning, in [`docs/MODULE/`](docs/MODULE/):
+---
 
-- [3D modelling](docs/MODULE/blender-3d-modelling-guide.md)
-- [UV mapping and texturing](docs/MODULE/blender-uv-mapping-and-texturing.md)
-- [Animation and motion design](docs/MODULE/blender-animation-motion-design-guide.md)
-- [Compositing and post-production](docs/MODULE/blender-compositing-post-production-guide.md)
+![Materials](assets/materials.svg)
 
-Shader reference notes are in [`materials/`](materials/) (Principled BSDF, Metallic BSDF, Principled Volume).
+- **Shader Reference Notes** in [`materials/`](materials/): [Principled BSDF](materials/Principled_BSDF.md) · [Metallic BSDF](materials/Metallic_BSDF.md) · [Principled Volume](materials/Principled-volume.md)
+- **Long-form Blender Guides** in [`docs/MODULE/`](docs/MODULE/):
+  - [01 · 3D Modelling](docs/MODULE/blender-3d-modelling-guide.md)
+  - [02 · UV Mapping &amp; Texturing](docs/MODULE/blender-uv-mapping-and-texturing.md)
+  - [03 · Animation &amp; Motion Design](docs/MODULE/blender-animation-motion-design-guide.md)
+  - [04 · Compositing &amp; Post-Production](docs/MODULE/blender-compositing-post-production-guide.md)
 
-## Stack
+---
 
-| Stage | Tool |
-|---|---|
-| 3D creation | Blender 5.x |
-| Rendering | Cycles (GPU, OptiX/CUDA) |
-| Color grading | DaVinci Resolve |
-| Automation | Python (`bpy`) |
+![Stack](assets/stack.svg)
 
-**Hardware:** NVIDIA RTX 4050
+| Stage | Tool | Hardware |
+|---|---|---|
+| 3D Creation | Blender 5.x | NVIDIA RTX 4050 |
+| Rendering | Cycles (GPU, OptiX/CUDA) | |
+| Color Grading | DaVinci Resolve | |
+| Automation | Python (`bpy`, `bmesh`, `mathutils`) | |
 
 <details>
-<summary>Repository structure</summary>
+<summary>Repository structure &amp; getting started</summary>
 
-
-```
+```text
 3D-PORTFOLIO/
 ├── README.md
 ├── LICENSE                 # MIT, applies to code and scripts
 ├── LICENSE-ARTWORK.md      # All rights reserved, applies to renders and scenes
 ├── .gitattributes          # Git LFS rules
-│
 ├── projects/               # One folder per project (kebab-case)
-│   ├── _template/          # README template used by new_project.py
-│   ├── redbull-drink/      # README.md, renders/
-│   ├── exo-planet/         # render/ (README.md + final render)
-│   └── droplet-generator/  # README.md, source/, renders/
-│
-├── addon/blender/          # Blender add-ons
-│   └── droplet-gen/        # main file/, flow/, stubs/, test/, validation/, patches/, archive/
-│
-├── scripts/                # Standalone automation
-│   ├── resolve/
-│   └── utils/
-│
-├── docs/                   # Website (index.html), guides, images
-│   ├── workflow.md
-│   ├── MODULE/             # Blender guides
-│   └── images/             # Site art and renders
-│
+├── addon/blender/          # Blender add-ons (droplet-gen)
+├── scripts/                # Standalone automation & link checker
+├── docs/                   # GitHub Pages site (index.html), guides, images
 ├── materials/              # Shader reference notes
-├── assets/                 # Reusable models and props (empty for now)
-└── presets/                # Render, export, and color presets (empty for now)
+├── assets/                 # Bespoke SVG art headers & card artwork
+└── presets/                # Render, export, and color presets
 ```
-
-Each project follows the same layout: `README.md`, `source/`, `renders/`, and, where needed, `exports/`, `references/`, `textures/`, `post/`. Large `.blend` scenes are kept out of the repo or stored with Git LFS; each project README says where to find them.
-
-</details>
-
-## Getting started
 
 ```bash
 git lfs install
@@ -104,48 +120,20 @@ git clone https://github.com/yashvardhansingh442-dev/3D-PORTFOLIO.git
 cd 3D-PORTFOLIO
 ```
 
-1. Open a project's README under [`projects/`](projects/).
-2. Open the `.blend` with Blender 5.x if the project includes one.
-3. If textures look missing: **File → External Data → Find Missing Files**.
+</details>
 
-> Large binaries are stored with Git LFS. If a `.blend` is a tiny text file, run `git lfs pull`.
+---
 
-**Running the Droplet Generator tests** (no Blender needed):
+<div align="center">
+<img src="assets/ascii.svg" alt="ASCII art motif" width="100%">
+</div>
 
-```bash
-cd addon/blender/droplet-gen
-pip install pytest numpy
-python -m pytest test
-```
-
-## Conventions
-
-- **Folders:** `kebab-case` (`redbull-drink`). **Scripts:** `snake_case.py`.
-- **Blender objects:** `Category_Name_Variant`. **Materials:** `MAT_Name`. **Node groups:** `NG_Name`.
-- **Thumbnails:** `renders/thumbnail.jpg`, 800 px wide. **README hero images:** compressed JPG, 1600 px wide.
-- **Heavy binaries** (`.blend`, EXR/HDR, 4K PNG, video) go through Git LFS; see [`.gitattributes`](.gitattributes).
-- **Commits:** short, present tense (`Add lighting setup for hero shot`).
-
-Process notes: [`docs/workflow.md`](docs/workflow.md).
-
-## Roadmap
-
-- [ ] Fix the Droplet Generator test stubs so the full suite runs
-- [ ] Render and commit the Droplet Generator demo scene and thumbnail
-- [ ] Add render settings (samples, denoiser, render time) to the RED and EXO READMEs
-- [ ] Add a thumbnail for EXO
-- [ ] Add `batch_render.py` to `scripts/`
-- [ ] Add 3–5 reusable materials to `materials/`
-- [ ] Record a turntable for each project
-- [ ] Add an animation or product-ad project
-
-## License
-
-- **Code and scripts:** [MIT](LICENSE).
-- **Renders, models, and scene files:** all rights reserved, see [LICENSE-ARTWORK.md](LICENSE-ARTWORK.md). You're welcome to learn from the process; please ask before reusing the artwork.
-
-## Contact
+![Contact](assets/contact.svg)
 
 - **Behance:** https://www.behance.net/avusingh
 - **GitHub:** [@yashvardhansingh442-dev](https://github.com/yashvardhansingh442-dev)
 - **Email:** yashvardhansingh442@gmail.com
+
+---
+
+<sub>**License:** Code and scripts are [MIT](LICENSE). Renders, models, and scene files are all rights reserved ([LICENSE-ARTWORK.md](LICENSE-ARTWORK.md)).</sub>

@@ -140,16 +140,51 @@ class Matrix:
 
 
 class Quaternion:
-    def __init__(self, axis, angle):
-        a = axis.normalized()
-        s = math.sin(angle / 2.0)
-        self.w, self.x, self.y, self.z = (math.cos(angle / 2.0),
-                                          a.x * s, a.y * s, a.z * s)
+    def __init__(self, axis, angle=None):
+        if angle is None:
+            # Allow Quaternion((w, x, y, z))
+            self.w, self.x, self.y, self.z = map(float, axis)
+        else:
+            a = axis.normalized()
+            s = math.sin(angle / 2.0)
+            self.w, self.x, self.y, self.z = (math.cos(angle / 2.0),
+                                              a.x * s, a.y * s, a.z * s)
 
     def __matmul__(self, v):
         qv = Vector((self.x, self.y, self.z))
         t = qv.cross(v) * 2.0
         return v + t * self.w + qv.cross(t)
+
+
+class Euler:
+    def __init__(self, angles=(0.0, 0.0, 0.0), order="XYZ"):
+        self.x, self.y, self.z = map(float, angles)
+        self.order = order
+
+    def to_matrix(self):
+        cx, sx = math.cos(self.x), math.sin(self.x)
+        cy, sy = math.cos(self.y), math.sin(self.y)
+        cz, sz = math.cos(self.z), math.sin(self.z)
+        rx = Matrix([[1, 0, 0], [0, cx, -sx], [0, sx, cx]])
+        ry = Matrix([[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]])
+        rz = Matrix([[cz, -sz, 0], [sz, cz, 0], [0, 0, 1]])
+        mats = {"X": rx, "Y": ry, "Z": rz}
+        m = Matrix.Diagonal((1.0, 1.0, 1.0))
+        for axis in reversed(self.order):
+            m = m @ mats[axis]
+        return m
+
+
+class _NoiseModule:
+    @staticmethod
+    def noise(position):
+        x, y, z = position.x, position.y, position.z
+        val = (
+            math.sin(x * 1.7 + y * 2.3 + z * 3.1) * 0.5
+            + math.cos(x * 3.7 - y * 1.9 + z * 2.7) * 0.3
+            + math.sin(x * 5.3 + y * 4.1 - z * 1.3) * 0.2
+        )
+        return max(-1.0, min(1.0, val))
 
 
 # ---------------------------------------------------------------- bpy / bmesh
@@ -354,8 +389,9 @@ def install():
     bpy.utils = types.SimpleNamespace(register_class=lambda c: None,
                                       unregister_class=lambda c: None)
     props = types.ModuleType("bpy.props")
-    for n in ("BoolProperty", "EnumProperty", "FloatProperty",
-              "FloatVectorProperty", "IntProperty", "PointerProperty"):
+    for n in ("BoolProperty", "CollectionProperty", "EnumProperty",
+              "FloatProperty", "FloatVectorProperty", "IntProperty",
+              "PointerProperty", "StringProperty"):
         setattr(props, n, lambda *a, _n=n, **k: (_n, k))
     bpy.props = props
 
@@ -408,6 +444,8 @@ def install():
     mathutils = types.ModuleType("mathutils")
     mathutils.Vector, mathutils.Matrix = Vector, Matrix
     mathutils.Quaternion = Quaternion
+    mathutils.Euler = Euler
+    mathutils.noise = _NoiseModule
 
     bvhtree = types.ModuleType("mathutils.bvhtree")
     bvhtree.BVHTree = FakeBVHTree

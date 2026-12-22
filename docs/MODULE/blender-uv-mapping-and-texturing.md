@@ -1,3 +1,12 @@
+<div align="center">
+
+![Notes](../images/notes.svg)
+
+[![Portfolio](https://img.shields.io/badge/←_PORTFOLIO-060709?style=for-the-badge)](../../README.md)
+![Module](https://img.shields.io/badge/02-UV_&_TEXTURING-ff3b1d?style=for-the-badge)
+
+</div>
+
 # Blender UV Mapping and Texturing: The Complete Research-Style Guide
 
 Pillar 3 of the Blender Pro Journey. This guide explains how flat images wrap onto 3D models, how to paint and bake surface detail, and how to keep textures sharp, accurate, and efficient. It is written in simple language and includes small experiments you can run to learn the rules by testing them.

@@ -1,4 +1,11 @@
-![tools](../../../docs/images/tools.svg)
+<div align="center">
+
+![tools](../../../assets/tools.svg)
+
+[![Portfolio](https://img.shields.io/badge/←_PORTFOLIO-060709?style=for-the-badge)](../../../README.md)
+[![Add-ons](https://img.shields.io/badge/ALL_ADD--ONS-060709?style=for-the-badge)](../README.md)
+
+</div>
 
 <h1 align="center">Droplet Generator</h1>
 <p align="center"><b>Procedural water droplets and condensation for Blender.</b></p>
@@ -10,9 +17,7 @@
   <img alt="Geometry Nodes" src="https://img.shields.io/badge/Geometry%20Nodes-animation-4c9a2a">
 </p>
 
-<!-- HERO: one high-quality render
-<p align="center"><img src="docs/hero.png" alt="Cold glass look" width="900"></p>
--->
+<!-- HERO: add a high-quality render once exported -->
 
 **Jump to:** [Introduction](#01--introduction) · [Getting started](#02--getting-started) · [Features](#03--understanding-the-add-on) · [Looks](#04--create-different-looks) · [Settings](#05--customize-your-results) · [Animation](#06--animation) · [Help](#07--help) · [Developers](#08--developer-documentation)
 
@@ -34,7 +39,7 @@ Use it for cold drink bottles, rainy windows, morning dew, steamy mirrors, wet c
 
 ### Install
 
-1. Download `droplet_generator.py` from the **[latest release](../../releases/latest)**.
+1. Download [`droplet_generator.py`](main%20file/droplet_generator.py) (or grab a packaged build from **[GitHub Releases](https://github.com/yashvardhansingh442-dev/3D-PORTFOLIO/releases/latest)**).
 2. In Blender, go to **Edit → Preferences → Add-ons → Install…** and choose the file.
 3. Tick the box next to **Add Mesh: Droplet Generator**.
 
@@ -53,7 +58,7 @@ Not happy with the result? Change **Droplet Density**, or change the **Seed** fo
 
 ## 03 · Understanding the add-on
 
-Each feature below follows the same pattern: what it does, when to use it, and the settings that matter most. Every setting is explained in the [settings reference](docs/PARAMETERS.md).
+Each feature below follows the same pattern: what it does, when to use it, and the settings that matter most. Every setting is explained in the [settings reference](PARAMETERS.md).
 
 ### Surface droplets
 
@@ -86,6 +91,10 @@ Each feature below follows the same pattern: what it does, when to use it, and t
 | Size Variation | How different the smallest and largest are. |
 
 ### Flowing droplets
+
+<div align="center">
+<img src="../../../assets/tree.svg" alt="Flowing trail branching telemetry" width="80%">
+</div>
 
 **What it does.** Lets some droplets run down your object, leaving wet trails behind them. The others stay still.
 
@@ -173,7 +182,7 @@ You rarely need every slider. Start here:
 
 Droplet Density changes the count, and the numbers in **Advanced Settings → Placement Diagnostics** show how many droplets were targeted and how many were placed.
 
-**Full list of every setting:** [docs/PARAMETERS.md](docs/PARAMETERS.md)
+**Full list of every setting:** [PARAMETERS.md](PARAMETERS.md)
 
 ---
 
@@ -235,7 +244,7 @@ You can make droplets appear over time, like condensation forming on a cold surf
 - Animation and flow timing are fixed when you generate, so generate again after changing them.
 - Performance on very complex meshes and heavy scenes hasn't been measured yet. If you try it, please tell us how it went.
 
-Found a bug? See [how to report one](docs/DEVELOPER.md#reporting-a-bug).
+Found a bug? See [how to report one](DEVELOPER.md#reporting-a-bug).
 
 ---
 
@@ -243,12 +252,12 @@ Found a bug? See [how to report one](docs/DEVELOPER.md#reporting-a-bug).
 
 For people who want to script the add-on, understand how it works or contribute:
 
-- **[Developer guide](docs/DEVELOPER.md):** Python scripting, internals, repository layout, testing and contributing.
-- **[Settings reference](docs/PARAMETERS.md):** every setting with its default and range.
+- **[Developer guide](DEVELOPER.md):** Python scripting, internals, repository layout, testing and contributing.
+- **[Settings reference](PARAMETERS.md):** every setting with its default and range.
 
 ## License
 
-See [LICENSE](LICENSE).
+See [LICENSE](../../../LICENSE).
 
 ---
 

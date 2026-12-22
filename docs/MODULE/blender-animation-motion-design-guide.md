@@ -1,3 +1,12 @@
+<div align="center">
+
+![Notes](../images/notes.svg)
+
+[![Portfolio](https://img.shields.io/badge/←_PORTFOLIO-060709?style=for-the-badge)](../../README.md)
+![Module](https://img.shields.io/badge/03-ANIMATION_&_MOTION-ff3b1d?style=for-the-badge)
+
+</div>
+
 # Blender Animation and Motion Design: The Complete Research-Style Guide
 
 Pillar 7 of the Blender Pro Journey. This guide explains how animation works, why it works, and how to do it in Blender, in simple language. It mixes practical steps with the science and physics behind motion, so you can *test* ideas instead of guessing.

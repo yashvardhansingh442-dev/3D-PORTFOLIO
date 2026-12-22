@@ -1,6 +1,14 @@
+<div align="center">
+
+[![Portfolio](https://img.shields.io/badge/←_PORTFOLIO-060709?style=for-the-badge)](../../../README.md)
+[![Add-on](https://img.shields.io/badge/DROPLET_GEN-README-ff3b1d?style=for-the-badge)](README.md)
+[![Parameters](https://img.shields.io/badge/PARAMETERS-060709?style=for-the-badge)](PARAMETERS.md)
+
+</div>
+
 # Developer guide
 
-For people who want to script Droplet Generator, understand how it works, or contribute. If you just want to use the add-on, see the [README](../README.md) and the [settings reference](PARAMETERS.md).
+For people who want to script Droplet Generator, understand how it works, or contribute. If you just want to use the add-on, see the [README](README.md) and the [settings reference](PARAMETERS.md).
 
 ## Contents
 

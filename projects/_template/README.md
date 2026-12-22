@@ -1,6 +1,14 @@
-# Project Name
+<div align="center">
 
-![Thumbnail](renders/thumbnail.jpg)
+[![Portfolio](https://img.shields.io/badge/←_PORTFOLIO-060709?style=for-the-badge)](../../README.md)
+[![Projects](https://img.shields.io/badge/ALL_PROJECTS-060709?style=for-the-badge)](../README.md)
+![Template](https://img.shields.io/badge/XX-PROJECT_CASE_FILE-ff3b1d?style=for-the-badge)
+
+</div>
+
+# XX // Project Name
+
+<!-- Add renders/thumbnail.jpg here -->
 
 > One-line description of what this piece is.
 
@@ -8,10 +16,12 @@
 What I wanted to make and why.
 
 ## Tools
-- Modeling:
-- Materials / shaders:
-- Render engine:
-- Compositing / grading:
+| Stage | Tool |
+|---|---|
+| Modeling | |
+| Materials / shaders | |
+| Render engine | Cycles (OptiX GPU) |
+| Compositing / grading | |
 
 ## Process
 1. **Reference:** what I collected and how it guided the piece
@@ -21,20 +31,21 @@ What I wanted to make and why.
 5. **Render and post:**
 
 ## Render Settings
-- Resolution:
-- Samples / denoiser:
-- Render time:
+- **Resolution:**
+- **Samples / denoiser:**
+- **Render time:**
 
 ## Lessons Learned
-- What worked:
-- What I'd do differently:
+- **What worked:**
+- **What I'd do differently:**
 
 ## Files
-| Folder | Contents |
-|---|---|
-| `source/` | .blend and other project files |
-| `renders/` | Final renders, thumbnails, turntables |
-| `exports/` | FBX / OBJ / USD / GLB deliverables |
-| `references/` | Reference images and mood boards |
-| `textures/` | Project-specific textures |
-| `post/` | Compositing and grading project files |
+```text
+project-name/
+├── README.md
+├── source/          # .blend (Git LFS)
+└── renders/         # final-4k.png (Git LFS), thumbnail.jpg (800 px)
+```
+
+## License
+Scene file and render: all rights reserved, see [LICENSE-ARTWORK.md](../../LICENSE-ARTWORK.md).

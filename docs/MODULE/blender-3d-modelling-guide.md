@@ -1,3 +1,12 @@
+<div align="center">
+
+![Notes](../images/notes.svg)
+
+[![Portfolio](https://img.shields.io/badge/←_PORTFOLIO-060709?style=for-the-badge)](../../README.md)
+![Module](https://img.shields.io/badge/01-3D_MODELLING-ff3b1d?style=for-the-badge)
+
+</div>
+
 # Blender 3D Modelling: The Complete Basics Guide
 
 A start-to-end reference for Pillar 1. It covers the mindset, interface, core concepts, tools, modifiers, topology, workflow, cleanup, and troubleshooting, with tips and tricks throughout.

@@ -1,10 +1,23 @@
-# 💧 Droplet Generator (Blender / Cycles)
+<div align="center">
 
-A procedural tool that scatters realistic water droplets over any mesh surface: condensation on a cold can, rain on glass, sweat on a bottle. Built as a Python script so it works on any object, with the same look every time.
+![Tools](../../assets/tools.svg)
 
-<!-- Add renders/thumbnail.jpg after the first demo render, then uncomment:
-![Thumbnail](renders/thumbnail.jpg)
--->
+[![Portfolio](https://img.shields.io/badge/←_PORTFOLIO-060709?style=for-the-badge)](../../README.md)
+[![Projects](https://img.shields.io/badge/ALL_PROJECTS-060709?style=for-the-badge)](../README.md)
+![Category](https://img.shields.io/badge/03-PROCEDURAL_TOOLING-ff3b1d?style=for-the-badge)
+[![Add-on](https://img.shields.io/badge/ADD--ON_SOURCE-060709?style=for-the-badge)](../../addon/blender/droplet-gen/)
+
+</div>
+
+# 03 // Droplet Generator (Blender / Cycles)
+
+A procedural tool that scatters realistic water droplets over any mesh surface: condensation on a cold can, rain on glass, sweat on a bottle. Built as a Python script and full Blender add-on so it works on any object, with the same look every time.
+
+<div align="center">
+<img src="../../assets/graph.svg" alt="Procedural node graph" width="100%">
+</div>
+
+<!-- Add renders/thumbnail.jpg after the first demo render -->
 
 ## Goal
 Replace hand-placed droplets with a repeatable generator. The condensation in [redbull-drink](../redbull-drink/) used Geometry Nodes; this project is a script version that works on any object and gives full control over size, spacing, and density.
@@ -35,7 +48,7 @@ Replace hand-placed droplets with a repeatable generator. The condensation in [r
 
 ## How to use
 1. Open any scene (a demo `.blend` will live in `source/`) and select a mesh.
-2. In the **Scripting** workspace open `scripts/blender/droplet_generator.py`.
+2. In the **Scripting** workspace open `addon/blender/droplet-gen/main file/droplet_generator.py`.
 3. Adjust `SETTINGS`, then **Run Script**.
 4. Render with **Cycles**.
 
@@ -56,4 +69,4 @@ droplet-generator/
 └── renders/         # final renders, thumbnail.jpg (to add)
 ```
 
-The tool itself lives in [`scripts/blender/droplet_generator.py`](../../scripts/blender/droplet_generator.py).
+The tool itself lives in [`addon/blender/droplet-gen/main file/droplet_generator.py`](../../addon/blender/droplet-gen/main%20file/droplet_generator.py).

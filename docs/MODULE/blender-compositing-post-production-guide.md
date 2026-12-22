@@ -1,3 +1,12 @@
+<div align="center">
+
+![Notes](../images/notes.svg)
+
+[![Portfolio](https://img.shields.io/badge/←_PORTFOLIO-060709?style=for-the-badge)](../../README.md)
+![Module](https://img.shields.io/badge/04-COMPOSITING_&_POST-ff3b1d?style=for-the-badge)
+
+</div>
+
 # Blender Compositing and Post-Production: The Complete Research-Style Guide
 
 Pillar 11 of the Blender Pro Journey. This guide explains how raw renders become finished images and films. It covers the theory (light, color, pixels), the tools (Blender's Compositor, Video Sequencer, DaVinci Resolve), and the habits that professionals use. It is written in simple language, with experiments you can run to learn faster.

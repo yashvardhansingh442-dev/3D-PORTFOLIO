@@ -1,4 +1,12 @@
-![tools](../docs/images/tools.svg)
+<div align="center">
+
+![tools](../assets/tools.svg)
+
+[![Portfolio](https://img.shields.io/badge/←_PORTFOLIO-060709?style=for-the-badge)](../README.md)
+[![Utils](https://img.shields.io/badge/UTILS-060709?style=for-the-badge)](utils/)
+[![Resolve](https://img.shields.io/badge/RESOLVE-060709?style=for-the-badge)](resolve/)
+
+</div>
 
 # 🛠 Scripts & Automation
 
@@ -17,8 +25,9 @@ scripts/
 
 | Script | Software | What it does | Status |
 |---|---|---|---|
-| [`blender/droplet_generator.py`](blender/droplet_generator.py) | Blender 4.x / 5.x | Scatters non-overlapping water droplets over the selected mesh | 🚧 In progress |
+| [`droplet_generator.py`](../addon/blender/droplet-gen/main%20file/droplet_generator.py) | Blender 4.x / 5.x | Scatters non-overlapping water droplets over the selected mesh (promoted to add-on) | 🚧 In progress |
 | [`utils/new_project.py`](utils/new_project.py) | Python 3 | Creates a project folder with standard subfolders and README | ✅ Stable |
+| [`utils/check_links.py`](utils/check_links.py) | Python 3 | Audits all relative Markdown &amp; HTML links across the repo | ✅ Stable |
 | `blender/batch_render.py` | Blender | Renders several cameras or scenes unattended | 📝 Idea |
 
 **Status key:** ✅ Stable · 🚧 In progress · 🧪 Experimental · 📝 Idea
