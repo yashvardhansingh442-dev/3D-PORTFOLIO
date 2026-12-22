@@ -1,6 +1,6 @@
 # Developer guide
 
-For people who want to script Droplet Generator, understand how it works, or contribute. If you just want to use the add-on, see the [README](../README.md) and the [settings reference](PARAMETERS.md).
+For people who want to script Droplet Generator, understand how it works, or contribute. If you just want to use the add-on, see the [README](README.md) and the [settings reference](PARAMETERS.md).
 
 ## Contents
 
