@@ -1,12 +1,12 @@
-[← Portfolio](../../../README.md) &nbsp;/&nbsp; [Projects](../../README.md) &nbsp;/&nbsp; **02 — EXO**
+[← Portfolio](../../README.md) &nbsp;/&nbsp; [Projects](../../README.md) &nbsp;/&nbsp; **02 — EXO**
 
 # 02 / EXO — Procedural Exoplanet
 
 A cinematic, fully procedural rust-and-salt exoplanet floating in a star field, lit by a single hard sun with a faint cold blue fill. The planet surface, cloud shell, and star field are all generated with shader nodes (no image textures on the planet), and the final frame is rendered in portrait 4K-class resolution with Cycles.
 
-![Final render](exoplanet.png)
+![Final render](render/exoplanet.png)
 
-> **Resolution:** 2160 × 3840 (9:16 portrait) · **Renderer:** Cycles (GPU) · **Blender:** 5.2 · Full-resolution render: [`exoplanet.png`](exoplanet.png)
+> **Resolution:** 2160 × 3840 (9:16 portrait) · **Renderer:** Cycles (GPU) · **Blender:** 5.2 · Full-resolution render: [`exoplanet.png`](render/exoplanet.png)
 
 ---
 
@@ -91,4 +91,4 @@ This is a personal, non-commercial portfolio and learning project. The planet is
 
 ## License
 
-Scene file and render: all rights reserved, see [LICENSE-ARTWORK.md](../../../LICENSE-ARTWORK.md). Shared for portfolio and learning purposes only. Third-party assets (the space station model) remain under their original licences.
+Scene file and render: all rights reserved, see [LICENSE-ARTWORK.md](../../LICENSE-ARTWORK.md). Shared for portfolio and learning purposes only. Third-party assets (the space station model) remain under their original licences.
