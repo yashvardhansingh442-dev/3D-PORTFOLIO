@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420" role="img" aria-label="Plate 03 — Generative Condensation Study">
+  <defs>
+    <pattern id="grid40" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#ffffff" stroke-opacity="0.06" stroke-width="1"/>
+    </pattern>
+    <radialGradient id="dropGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#f2efea" stop-opacity="0.95"/>
+      <stop offset="55%" stop-color="#a2a8b3" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#050507" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="1200" height="420" fill="#050507"/>
+  <rect width="1200" height="420" fill="url(#grid40)"/>
+
+  <!-- Hairline Frame -->
+  <rect x="24" y="24" width="1152" height="372" fill="none" stroke="#ffffff" stroke-opacity="0.16"/>
+
+  <!-- Top Left Index -->
+  <text x="48" y="60" font-family="ui-monospace, monospace" font-size="12" letter-spacing="2.2" fill="#ff3b1d">PLATE 03 // IN STUDIO</text>
+  <text x="1152" y="60" text-anchor="end" font-family="ui-monospace, monospace" font-size="12" letter-spacing="2" fill="#8d939e">IOR 1.333 · BPY GENERATIVE MEDIUM</text>
+
+  <!-- Generative Droplet & Trail Study (Right Field) -->
+  <g transform="translate(640, 0)">
+    <!-- Gravity Trails -->
+    <g stroke="#f2efea" stroke-opacity="0.24" stroke-width="1.2" stroke-dasharray="3 5">
+      <line x1="120" y1="88" x2="120" y2="332"/>
+      <line x1="210" y1="110" x2="210" y2="350"/>
+      <line x1="310" y1="76" x2="310" y2="290"/>
+      <line x1="410" y1="130" x2="410" y2="360"/>
+    </g>
+
+    <!-- Primary & Micro Droplets -->
+    <circle cx="120" cy="148" r="22" fill="url(#dropGlow)" stroke="#f2efea" stroke-opacity="0.5"/>
+    <circle cx="120" cy="240" r="9" fill="#f2efea" fill-opacity="0.7"/>
+    <circle cx="120" cy="296" r="4" fill="#ff3b1d"/>
+
+    <circle cx="210" cy="196" r="32" fill="url(#dropGlow)" stroke="#f2efea" stroke-opacity="0.65"/>
+    <circle cx="210" cy="272" r="11" fill="#f2efea" fill-opacity="0.5"/>
+    <circle cx="210" cy="316" r="5" fill="#f2efea" fill-opacity="0.35"/>
+
+    <circle cx="310" cy="132" r="16" fill="url(#dropGlow)" stroke="#ff3b1d" stroke-opacity="0.8"/>
+    <circle cx="310" cy="218" r="24" fill="url(#dropGlow)" stroke="#f2efea" stroke-opacity="0.55"/>
+
+    <circle cx="410" cy="176" r="14" fill="url(#dropGlow)" stroke="#f2efea" stroke-opacity="0.45"/>
+    <circle cx="410" cy="284" r="28" fill="url(#dropGlow)" stroke="#f2efea" stroke-opacity="0.6"/>
+
+    <!-- Micro mist scatter -->
+    <g fill="#f2efea" fill-opacity="0.45">
+      <circle cx="72" cy="112" r="2"/><circle cx="164" cy="96" r="2.5"/><circle cx="262" cy="144" r="2"/>
+      <circle cx="356" cy="108" r="2.5"/><circle cx="458" cy="152" r="2"/><circle cx="88" cy="274" r="2"/>
+      <circle cx="166" cy="322" r="2.5"/><circle cx="268" cy="340" r="2"/><circle cx="360" cy="304" r="2"/>
+      <circle cx="452" cy="336" r="2.5"/><circle cx="256" cy="212" r="3"/><circle cx="156" cy="186" r="2"/>
+    </g>
+  </g>
+
+  <!-- Left Editorial Typography -->
+  <g font-family="'Space Grotesk', 'Inter', Arial, sans-serif" font-weight="700" fill="#f2efea">
+    <text x="48" y="182" font-size="52" letter-spacing="-1.5">DROPLET</text>
+    <text x="48" y="238" font-size="52" letter-spacing="-1.5" fill="#ff3b1d">CONDENSATION</text>
+  </g>
+  <text x="48" y="284" font-family="'Inter', Arial, sans-serif" font-size="16" fill="#a2a8b3">
+    Collision-aware water scatter, micro-mist &amp; gravity-driven trails in bpy.
+  </text>
+
+  <!-- ASCII Footer Accent -->
+  <text x="48" y="362" font-family="ui-monospace, monospace" font-size="12" letter-spacing="2" fill="#737985">
+    ...:::://// SURFACE · MICRO-MIST · FLOW TRAILS · COLD HAZE ////::::...
+  </text>
+</svg>
