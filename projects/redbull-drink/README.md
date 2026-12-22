@@ -1,23 +1,12 @@
-<div align="center">
+[← Portfolio](../../README.md) &nbsp;/&nbsp; [Projects](../README.md) &nbsp;/&nbsp; **01 — RED**
 
-[![Portfolio](https://img.shields.io/badge/←_PORTFOLIO-060709?style=for-the-badge)](../../README.md)
-[![Projects](https://img.shields.io/badge/ALL_PROJECTS-060709?style=for-the-badge)](../README.md)
-![Category](https://img.shields.io/badge/01-PRODUCT_VISUALIZATION-ff3b1d?style=for-the-badge)
-![Engine](https://img.shields.io/badge/CYCLES-4K_OPTIX-060709?style=for-the-badge)
-
-</div>
-
-# 01 // RED — Energy Drink on Ice
+# 01 / RED — Energy Drink on Ice
 
 A cinematic 3D product shot of an energy drink can resting on a bed of crystal-clear ice cubes, split-lit with a hot **red** key on the left and a cold **cyan-blue** key on the right. Condensation droplets cover the can, and the whole scene is rendered in 4K with Cycles.
 
 ![Final render](../../docs/images/hero.jpg)
 
-<<<<<<< HEAD
 > **Resolution:** 3840 × 2160 (4K UHD) · **Renderer:** Cycles (OptiX) · **Blender:** 5.2 · Preview: [`renders/thumbnail.jpg`](renders/thumbnail.jpg) · Hero: [`docs/images/hero.jpg`](../../docs/images/hero.jpg)
-=======
-> **Resolution:** 3840 × 2160 (4K UHD) · **Renderer:** Cycles · **Blender:** 5.2 · Preview: [`renders/thumbnail.jpg`](renders/thumbnail.jpg) · Hero: [`docs/images/hero.jpg`](../../docs/images/hero.jpg)
->>>>>>> d513487eb94f85216629b8270c2aafacd7f33797
 
 ---
 

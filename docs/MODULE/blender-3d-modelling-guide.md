@@ -1,11 +1,4 @@
-<div align="center">
-
-![Notes](../images/notes.svg)
-
-[![Portfolio](https://img.shields.io/badge/←_PORTFOLIO-060709?style=for-the-badge)](../../README.md)
-![Module](https://img.shields.io/badge/01-3D_MODELLING-ff3b1d?style=for-the-badge)
-
-</div>
+[← Portfolio](../../README.md) &nbsp;/&nbsp; **01 — 3D Modelling**
 
 # Blender 3D Modelling: The Complete Basics Guide
 

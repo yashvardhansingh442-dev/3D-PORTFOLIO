@@ -1,21 +1,8 @@
-<div align="center">
+[← Portfolio](../../README.md) &nbsp;/&nbsp; [Projects](../README.md) &nbsp;/&nbsp; **03 — Droplet Generator**
 
-![Tools](../../assets/tools.svg)
-
-[![Portfolio](https://img.shields.io/badge/←_PORTFOLIO-060709?style=for-the-badge)](../../README.md)
-[![Projects](https://img.shields.io/badge/ALL_PROJECTS-060709?style=for-the-badge)](../README.md)
-![Category](https://img.shields.io/badge/03-PROCEDURAL_TOOLING-ff3b1d?style=for-the-badge)
-[![Add-on](https://img.shields.io/badge/ADD--ON_SOURCE-060709?style=for-the-badge)](../../addon/blender/droplet-gen/)
-
-</div>
-
-# 03 // Droplet Generator (Blender / Cycles)
+# 03 / Droplet Generator (Blender / Cycles)
 
 A procedural tool that scatters realistic water droplets over any mesh surface: condensation on a cold can, rain on glass, sweat on a bottle. Built as a Python script and full Blender add-on so it works on any object, with the same look every time.
-
-<div align="center">
-<img src="../../assets/graph.svg" alt="Procedural node graph" width="100%">
-</div>
 
 <!-- Add renders/thumbnail.jpg after the first demo render -->
 

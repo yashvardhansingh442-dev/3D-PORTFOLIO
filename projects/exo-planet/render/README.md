@@ -1,26 +1,12 @@
-<div align="center">
+[← Portfolio](../../../README.md) &nbsp;/&nbsp; [Projects](../../README.md) &nbsp;/&nbsp; **02 — EXO**
 
-[![Portfolio](https://img.shields.io/badge/←_PORTFOLIO-060709?style=for-the-badge)](../../../README.md)
-[![Projects](https://img.shields.io/badge/ALL_PROJECTS-060709?style=for-the-badge)](../../README.md)
-![Category](https://img.shields.io/badge/02-PROCEDURAL_SHADING-ff3b1d?style=for-the-badge)
-![Engine](https://img.shields.io/badge/CYCLES-9:16_ORBITAL-060709?style=for-the-badge)
-
-</div>
-
-# 02 // EXO — Procedural Exoplanet
+# 02 / EXO — Procedural Exoplanet
 
 A cinematic, fully procedural rust-and-salt exoplanet floating in a star field, lit by a single hard sun with a faint cold blue fill. The planet surface, cloud shell, and star field are all generated with shader nodes (no image textures on the planet), and the final frame is rendered in portrait 4K-class resolution with Cycles.
 
 ![Final render](exoplanet.png)
 
 > **Resolution:** 2160 × 3840 (9:16 portrait) · **Renderer:** Cycles (GPU) · **Blender:** 5.2 · Full-resolution render: [`exoplanet.png`](exoplanet.png)
-<<<<<<< HEAD
-
-<div align="center">
-<img src="../../../assets/cloud.svg" alt="Procedural atmosphere & cloud shell motif" width="100%">
-</div>
-=======
->>>>>>> d513487eb94f85216629b8270c2aafacd7f33797
 
 ---
 

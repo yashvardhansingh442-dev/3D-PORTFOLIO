@@ -1,11 +1,4 @@
-<div align="center">
-
-![Notes](../images/notes.svg)
-
-[![Portfolio](https://img.shields.io/badge/←_PORTFOLIO-060709?style=for-the-badge)](../../README.md)
-![Module](https://img.shields.io/badge/02-UV_&_TEXTURING-ff3b1d?style=for-the-badge)
-
-</div>
+[← Portfolio](../../README.md) &nbsp;/&nbsp; **02 — UV Mapping & Texturing**
 
 # Blender UV Mapping and Texturing: The Complete Research-Style Guide
 

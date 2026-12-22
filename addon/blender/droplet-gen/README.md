@@ -1,11 +1,4 @@
-<div align="center">
-
-![tools](../../../assets/tools.svg)
-
-[![Portfolio](https://img.shields.io/badge/←_PORTFOLIO-060709?style=for-the-badge)](../../../README.md)
-[![Add-ons](https://img.shields.io/badge/ALL_ADD--ONS-060709?style=for-the-badge)](../README.md)
-
-</div>
+[← Portfolio](../../../README.md) &nbsp;/&nbsp; [Add-ons](../README.md) &nbsp;/&nbsp; **Droplet Generator**
 
 <h1 align="center">Droplet Generator</h1>
 <p align="center"><b>Procedural water droplets and condensation for Blender.</b></p>
@@ -91,10 +84,6 @@ Each feature below follows the same pattern: what it does, when to use it, and t
 | Size Variation | How different the smallest and largest are. |
 
 ### Flowing droplets
-
-<div align="center">
-<img src="../../../assets/tree.svg" alt="Flowing trail branching telemetry" width="80%">
-</div>
 
 **What it does.** Lets some droplets run down your object, leaving wet trails behind them. The others stay still.
 

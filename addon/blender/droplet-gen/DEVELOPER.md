@@ -1,10 +1,4 @@
-<div align="center">
-
-[![Portfolio](https://img.shields.io/badge/←_PORTFOLIO-060709?style=for-the-badge)](../../../README.md)
-[![Add-on](https://img.shields.io/badge/DROPLET_GEN-README-ff3b1d?style=for-the-badge)](README.md)
-[![Parameters](https://img.shields.io/badge/PARAMETERS-060709?style=for-the-badge)](PARAMETERS.md)
-
-</div>
+[← Portfolio](../../../README.md) &nbsp;/&nbsp; [Droplet Generator](README.md) &nbsp;/&nbsp; **Developer Guide**
 
 # Developer guide
 

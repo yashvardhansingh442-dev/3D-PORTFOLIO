@@ -1,49 +1,45 @@
-<div align="center">
+[← Portfolio](../../README.md) &nbsp;/&nbsp; [Projects](../README.md) &nbsp;/&nbsp; **Project Template**
 
-![Projects](../assets/projects.svg)
+# XX / Project Name
 
-[![Portfolio](https://img.shields.io/badge/←_PORTFOLIO-060709?style=for-the-badge)](../README.md)
-[![01 RED](https://img.shields.io/badge/01-RED_ON_ICE-ff3b1d?style=for-the-badge)](redbull-drink/)
-[![02 EXO](https://img.shields.io/badge/02-EXOPLANET-060709?style=for-the-badge)](exo-planet/render/)
-[![03 DROPLETS](https://img.shields.io/badge/03-DROPLET_GEN-060709?style=for-the-badge)](droplet-generator/)
+<!-- Add renders/thumbnail.jpg here -->
 
-</div>
+> One-line description of what this piece is.
 
----
+## Goal
+What I wanted to make and why.
 
-<table>
-<tr>
-<td width="50%" valign="top">
-<a href="redbull-drink/"><img src="redbull-drink/renders/thumbnail.jpg" alt="RED: energy drink on ice"></a>
-<br><br>
-<b>01 / RED — Energy Drink on Ice</b><br>
-<sub>Product visualization · Cycles 4K · Geometry Nodes condensation.</sub><br><br>
-<a href="redbull-drink/"><code>Open case file →</code></a>
-</td>
-<td width="50%" valign="top">
-<a href="exo-planet/render/"><img src="../docs/images/exo-card.jpg" alt="EXO: procedural exoplanet"></a>
-<br><br>
-<b>02 / EXO — Procedural Exoplanet</b><br>
-<sub>Procedural shading · Cycles 9:16 · Layered Noise &amp; Voronoi.</sub><br><br>
-<a href="exo-planet/render/"><code>Open case file →</code></a>
-</td>
-</tr>
-</table>
+## Tools
+| Stage | Tool |
+|---|---|
+| Modeling | |
+| Materials / shaders | |
+| Render engine | Cycles (OptiX GPU) |
+| Compositing / grading | |
 
-| # | Project | Category | Status |
-|---|---|---|---|
-| `01` | [redbull-drink](redbull-drink/) | Product visualization | ✅ Complete |
-| `02` | [exo-planet](exo-planet/render/) | Space / procedural shading | ✅ Complete |
-| `03` | [droplet-generator](droplet-generator/) | Procedural Python tool | 🚧 In progress |
+## Process
+1. **Reference:** what I collected and how it guided the piece
+2. **Modeling:**
+3. **Materials and lighting:**
+4. **Animation / simulation:**
+5. **Render and post:**
 
----
+## Render Settings
+- **Resolution:**
+- **Samples / denoiser:**
+- **Render time:**
 
-![Process](../assets/process.svg)
+## Lessons Learned
+- **What worked:**
+- **What I'd do differently:**
 
-## Add a new project
-
-```bash
-python scripts/utils/new_project.py my-project-name
+## Files
+```text
+project-name/
+├── README.md
+├── source/          # .blend (Git LFS)
+└── renders/         # final-4k.png (Git LFS), thumbnail.jpg (800 px)
 ```
 
-Scaffolds `source/`, `renders/`, `exports/`, `references/`, `textures/`, `post/`, and a Swiss-editorial README copied from [`_template/`](_template/). Delete any unused subfolder, then add a row to the index above and to the main [README](../README.md).
+## License
+Scene file and render: all rights reserved, see [LICENSE-ARTWORK.md](../../LICENSE-ARTWORK.md).

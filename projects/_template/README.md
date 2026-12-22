@@ -1,12 +1,6 @@
-<div align="center">
+[← Portfolio](../../README.md) &nbsp;/&nbsp; [Projects](../README.md) &nbsp;/&nbsp; **Project Template**
 
-[![Portfolio](https://img.shields.io/badge/←_PORTFOLIO-060709?style=for-the-badge)](../../README.md)
-[![Projects](https://img.shields.io/badge/ALL_PROJECTS-060709?style=for-the-badge)](../README.md)
-![Template](https://img.shields.io/badge/XX-PROJECT_CASE_FILE-ff3b1d?style=for-the-badge)
-
-</div>
-
-# XX // Project Name
+# XX / Project Name
 
 <!-- Add renders/thumbnail.jpg here -->
 

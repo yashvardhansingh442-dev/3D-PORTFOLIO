@@ -1,11 +1,4 @@
-<div align="center">
-
-![Notes](../images/notes.svg)
-
-[![Portfolio](https://img.shields.io/badge/←_PORTFOLIO-060709?style=for-the-badge)](../../README.md)
-![Module](https://img.shields.io/badge/03-ANIMATION_&_MOTION-ff3b1d?style=for-the-badge)
-
-</div>
+[← Portfolio](../../README.md) &nbsp;/&nbsp; **03 — Animation & Motion Design**
 
 # Blender Animation and Motion Design: The Complete Research-Style Guide
 

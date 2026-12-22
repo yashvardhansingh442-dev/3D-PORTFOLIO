@@ -1,11 +1,4 @@
-<div align="center">
-
-![Notes](../images/notes.svg)
-
-[![Portfolio](https://img.shields.io/badge/←_PORTFOLIO-060709?style=for-the-badge)](../../README.md)
-![Module](https://img.shields.io/badge/04-COMPOSITING_&_POST-ff3b1d?style=for-the-badge)
-
-</div>
+[← Portfolio](../../README.md) &nbsp;/&nbsp; **04 — Compositing & Post-Production**
 
 # Blender Compositing and Post-Production: The Complete Research-Style Guide
 

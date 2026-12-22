@@ -1,12 +1,6 @@
-<div align="center">
+[← Portfolio](../README.md) &nbsp;/&nbsp; **Workflow**
 
 ![Process](../assets/process.svg)
-
-[![Portfolio](https://img.shields.io/badge/←_PORTFOLIO-060709?style=for-the-badge)](../README.md)
-[![Projects](https://img.shields.io/badge/PROJECTS-060709?style=for-the-badge)](../projects/README.md)
-![Pipeline](https://img.shields.io/badge/PIPELINE-ORDER_→_CHAOS-ff3b1d?style=for-the-badge)
-
-</div>
 
 # Workflow
 
