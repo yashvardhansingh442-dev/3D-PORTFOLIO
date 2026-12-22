@@ -12,7 +12,7 @@ Replace hand-placed droplets with a repeatable generator. The condensation in [r
 ## Tools
 - Python (`bpy`, `bmesh`, `mathutils`)
 - Blender 4.x / 5.x, Cycles
-- Script: [`scripts/blender/droplet_generator.py`](../../scripts/blender/droplet_generator.py)
+- Script: [`droplet_generator.py`](../../addon/blender/droplet-gen/main%20file/droplet_generator.py)
 
 ## How it works
 1. Reads the evaluated target mesh and splits it into triangles in world space.
