@@ -1,3 +1,5 @@
+![tools](../docs/images/tools.svg)
+
 # 🛠 Scripts & Automation
 
 Python helpers that automate repetitive parts of my 3D pipeline. All code here is MIT licensed (see the [root LICENSE](../LICENSE)).
