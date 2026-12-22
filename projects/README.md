@@ -1,3 +1,5 @@
+![projects](../docs/images/projects.svg)
+
 # Projects
 
 One folder per project, named in `kebab-case`.
@@ -5,6 +7,7 @@ One folder per project, named in `kebab-case`.
 | Project | Category | Status |
 |---|---|---|
 | [redbull-drink](redbull-drink/) | Product visualization | ✅ Complete |
+| [exo-planet](exo-planet/render/) | Space / procedural shading | ✅ Complete |
 | [droplet-generator](droplet-generator/) | Procedural tool | 🚧 In progress |
 
 ## Add a new project
