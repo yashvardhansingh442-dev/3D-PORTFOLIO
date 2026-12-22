@@ -1,10 +1,9 @@
-[← Portfolio](../../README.md) &nbsp;/&nbsp; [Scripts](../README.md) &nbsp;/&nbsp; **Utility Scripts**
+[← Portfolio](../../README.md) &nbsp;/&nbsp; [Scripts](../README.md) &nbsp;/&nbsp; **DaVinci Resolve Scripts**
 
-# Utility Scripts
+# DaVinci Resolve Scripts
 
-Standalone helpers that run without Blender or DaVinci Resolve open.
+Automation for DaVinci Resolve color grading and export (Python scripting API).
 
-| Script | What it does | Status |
-|---|---|---|
-| [`new_project.py`](new_project.py) | Scaffolds a new project folder from `projects/_template/` | Stable |
-| [`check_links.py`](check_links.py) | Verifies all relative Markdown and HTML links across the repo | Stable |
+| Script | What it does |
+|---|---|
+| _Planned_ | Batch LUT &amp; timeline export helpers |
