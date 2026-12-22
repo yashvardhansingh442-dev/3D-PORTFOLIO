@@ -1,0 +1,7 @@
+# Blender Add-ons
+
+Custom Blender add-ons and procedural tools built for product visualization and surface storytelling.
+
+| Add-on | Version | Description | Docs |
+|---|---|---|---|
+| **Droplet Generator** | 1.4.1 | Procedural water droplets, micro-condensation, flowing trails, and cold haze for any mesh | [README](droplet-gen/README.md) · [Parameters](droplet-gen/PARAMETERS.md) · [Developer Guide](droplet-gen/DEVELOPER.md) |
