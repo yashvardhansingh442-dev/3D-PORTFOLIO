@@ -63,9 +63,14 @@ Open to **freelance 3D visualization** and **remote technical-art internships**.
 
 | Tool | What it does | Status |
 |---|---|---|
+<<<<<<< HEAD
 | [**Droplet Generator**](addon/blender/) (`v1.4.1`) | Collision-aware Blender add-on for stagnant beads, micro-condensation, flowing trails, and cold haze. Source: [`droplet_generator.py`](addon/blender/droplet-gen/main%20file/droplet_generator.py) | 🚧 In progress |
 | [`new_project.py`](scripts/utils/new_project.py) | Scaffolds a new project folder with standard subfolders and README template | ✅ Stable |
 | [`check_links.py`](scripts/utils/check_links.py) | Verifies all relative Markdown &amp; HTML links across the repo | ✅ Stable |
+=======
+| [**Droplet Generator**](addon/blender/) (v1.4.1) | Blender add-on that scatters collision-aware water droplets over any mesh: stagnant, flowing, and micro-condensation layers, with a procedural water material. Source: [`droplet_generator.py`](addon/blender/droplet-gen/main%20file/droplet_generator.py) | 🚧 In progress |
+| [`new_project.py`](scripts/utils/new_project.py) | Creates a project folder with the standard subfolders and README template | ✅ Stable |
+>>>>>>> d513487eb94f85216629b8270c2aafacd7f33797
 
 <div align="center">
 <img src="assets/graph.svg" alt="Procedural node graph" width="48%">
@@ -110,8 +115,13 @@ The add-on includes pure-Python Blender stubs and unit tests under [`addon/blend
 ├── scripts/                # Standalone automation & link checker
 ├── docs/                   # GitHub Pages site (index.html), guides, images
 ├── materials/              # Shader reference notes
+<<<<<<< HEAD
 ├── assets/                 # Bespoke SVG art headers & card artwork
 └── presets/                # Render, export, and color presets
+=======
+├── assets/                 # Visual SVG badges, section headers, and card artwork
+└── presets/                # Render, export, and color presets (empty for now)
+>>>>>>> d513487eb94f85216629b8270c2aafacd7f33797
 ```
 
 ```bash

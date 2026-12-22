@@ -13,7 +13,11 @@ A cinematic 3D product shot of an energy drink can resting on a bed of crystal-c
 
 ![Final render](../../docs/images/hero.jpg)
 
+<<<<<<< HEAD
 > **Resolution:** 3840 × 2160 (4K UHD) · **Renderer:** Cycles (OptiX) · **Blender:** 5.2 · Preview: [`renders/thumbnail.jpg`](renders/thumbnail.jpg) · Hero: [`docs/images/hero.jpg`](../../docs/images/hero.jpg)
+=======
+> **Resolution:** 3840 × 2160 (4K UHD) · **Renderer:** Cycles · **Blender:** 5.2 · Preview: [`renders/thumbnail.jpg`](renders/thumbnail.jpg) · Hero: [`docs/images/hero.jpg`](../../docs/images/hero.jpg)
+>>>>>>> d513487eb94f85216629b8270c2aafacd7f33797
 
 ---
 

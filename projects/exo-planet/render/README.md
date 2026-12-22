@@ -14,10 +14,13 @@ A cinematic, fully procedural rust-and-salt exoplanet floating in a star field, 
 ![Final render](exoplanet.png)
 
 > **Resolution:** 2160 × 3840 (9:16 portrait) · **Renderer:** Cycles (GPU) · **Blender:** 5.2 · Full-resolution render: [`exoplanet.png`](exoplanet.png)
+<<<<<<< HEAD
 
 <div align="center">
 <img src="../../../assets/cloud.svg" alt="Procedural atmosphere & cloud shell motif" width="100%">
 </div>
+=======
+>>>>>>> d513487eb94f85216629b8270c2aafacd7f33797
 
 ---
 
