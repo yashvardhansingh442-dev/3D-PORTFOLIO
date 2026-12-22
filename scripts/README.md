@@ -17,7 +17,7 @@ scripts/
 
 | Script | Software | What it does | Status |
 |---|---|---|---|
-| [`blender/droplet_generator.py`](blender/droplet_generator.py) | Blender 4.x / 5.x | Scatters non-overlapping water droplets over the selected mesh | 🚧 In progress |
+| [`droplet_generator.py`](../addon/blender/droplet-gen/main%20file/droplet_generator.py) | Blender 4.x / 5.x | Scatters non-overlapping water droplets over the selected mesh (promoted to add-on) | 🚧 In progress |
 | [`utils/new_project.py`](utils/new_project.py) | Python 3 | Creates a project folder with standard subfolders and README | ✅ Stable |
 | `blender/batch_render.py` | Blender | Renders several cameras or scenes unattended | 📝 Idea |
 
