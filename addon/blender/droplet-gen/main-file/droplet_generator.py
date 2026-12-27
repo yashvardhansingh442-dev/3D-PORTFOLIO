@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Droplet Generator",
     "author": "AVU",
-    "version": (1, 4, 1),
+    "version": (1, 4, 7),
     "blender": (3, 0, 0),
     "location": "View3D > Sidebar (N) > Droplets",
     "description": "Scatter realistic water droplets over a mesh surface",
@@ -23,6 +23,8 @@ from mathutils import Matrix, Quaternion, Vector, noise
 from mathutils.bvhtree import BVHTree
 
 MATERIAL_NAME = "Droplet_Water"
+OWNER_KEY = "_droplet_owner"         # custom property on every material we make;
+                                     # its value is the base name we made it for
 
 # Shape limits.  A droplet is a unit sphere scaled to the semi-axes
 # (r * stretch, r, r * height); these keep every axis within reach of a sphere.
@@ -35,14 +37,19 @@ BEHAVIOUR_STAGNANT = "STAGNANT"
 # Density model constants
 MAX_COVERAGE_FRACTION = 0.65
 DENSITY_EXPONENT = 1.35
-MIN_SPACING_EFFECTIVE = 0.35
+MIN_SPACING_EFFECTIVE = 0.35   # Spacing slider floor; the count model and placement both use it
 
 # Modal batching
 MODAL_TIME_BUDGET_SEC = 0.035
 
+# Build meshes from flat NumPy arrays with foreach_set instead of Python lists
+# + from_pydata. Falls back to from_pydata by itself if the fast path fails or
+# does not verify; set False to force the old path.
+FAST_MESH_BUILD = True
+
 # Condensation layers (Stage 1)
 LAYER_MAIN, LAYER_MICRO = 0, 1       # per-face material slot of each layer
-MICRO_SEGMENTS = 10                  # fine tier: tiny, low-poly
+MICRO_SEGMENTS = 10                  # fallback / flow beads
 MICRO_SEGMENTS_MEDIUM = 12           # medium tier is big enough to show facets
 MICRO_SPACING = 0.6                  # tighter packing than main droplets
 MICRO_EMBED = 0.75                   # sunk in: low profile, no floating
@@ -52,8 +59,25 @@ MICRO_HEIGHT_FLOOR = MICRO_HEIGHT[0] # droplet_axes clamp for micro (below HEIGH
 MICRO_STREAK_MAX = 1.25
 # Two-tier size distribution (fractions of the micro size range)
 MICRO_MEDIUM_SHARE = 0.30            # share of droplets in the medium tier
-MICRO_TIER_SPLIT = 0.50              # fine tier: 0..split, medium tier: split..1
-MICRO_FINE_BIAS = 1.5                # >1 packs the fine tier toward the smallest sizes
+MICRO_TIER_SPLIT = 0.50              # (legacy two-tier values, kept for scripts)
+MICRO_FINE_BIAS = 1.5
+# Three-tier size distribution (positions in the micro size range, 0..1).
+# Fine droplets never go below MICRO_FINE_FLOOR: a speck that small is under a
+# pixel in most renders, so it costs geometry and shows nothing.
+MICRO_FINE_SHARE = 0.58              # share of droplets in the fine tier
+MICRO_LARGE_SHARE = 0.10             # share in the occasional large tier
+MICRO_FINE_FLOOR = 0.12              # fine tier spans g = FLOOR .. FINE_TOP
+MICRO_FINE_TOP = 0.38
+MICRO_MEDIUM_TOP = 0.72              # medium tier spans FINE_TOP .. MEDIUM_TOP
+MICRO_FINE_POWER = 1.2               # >1 packs the fine tier toward its floor
+MICRO_LARGE_POWER = 1.5              # >1 keeps large beads near the tier floor
+# Geometry quality: segment count grows with droplet size, because the
+# polygonal-silhouette error in pixels is about R / n^2, so a droplet three
+# times larger needs about 1.7x the segments to look equally round.
+GEOM_SEG_MIN = 8
+GEOM_SEG_MAX = 40
+GEOM_SEG_BOOST = 1.5                 # the largest droplet gets 1.5 x Segments
+GEOM_SEG_RATIO_MIN = 0.55            # ... the smallest not less than 0.55 x
 # Density model: Density 1 targets this effective packing fraction.
 # Random sequential packing of discs jams near 0.55, so 0.50 is "very dense".
 MICRO_PACK_MAX = 0.50
@@ -75,7 +99,7 @@ MICRO_VAR_PATCH_RADII = 3.0          # variation patch size, in main min radii
 # ----------------------------------------------------------------------------
 # Material
 # ----------------------------------------------------------------------------
-DROPLET_MAT_GROUP_VERSION = 2
+DROPLET_MAT_GROUP_VERSION = 4          # v4: lens-caustic shadow, crisp rim coat, brighter EEVEE edge
 
 PRESETS = {
     "WATER": dict(
@@ -113,6 +137,52 @@ def _group_socket(ng, name, in_out, socket_type):
         return ng.outputs.new(socket_type, name)
 
 
+def _is_owned_legacy(m):
+    """A material made by v1.4.3 or earlier, before the marker existed.
+
+    Recognised by a signature a stranger's material would not have: our
+    DropletOutput and DropletGroup nodes, with the group built by this add-on
+    (it carries the shader-group version tag). A node that merely happens to be
+    called DropletOutput is not enough.
+    """
+    nt = m.node_tree if m.use_nodes else None
+    if nt is None:
+        return False
+    out, grp = nt.nodes.get("DropletOutput"), nt.nodes.get("DropletGroup")
+    return (out is not None and grp is not None and grp.node_tree is not None
+            and grp.node_tree.get("_droplet_mat_version") is not None)
+
+
+def _find_owned_material(base):
+    """The material this add-on owns for `base`, or None. Never a user's."""
+    for m in bpy.data.materials:
+        if m.get(OWNER_KEY) == base:
+            return m
+    for nm in (base, base + "_Generated"):        # pre-marker scenes
+        m = bpy.data.materials.get(nm)
+        if m is not None and _is_owned_legacy(m):
+            m[OWNER_KEY] = base                   # adopt once, then marked
+            return m
+    return None
+
+
+def _claim_material(base):
+    """Our material for `base`, created if needed. A user's material that
+    happens to share the name is left alone: new() picks a free name."""
+    m = _find_owned_material(base)
+    if m is None:
+        m = bpy.data.materials.new(base)
+        m[OWNER_KEY] = base
+    return m
+
+
+def _find_owned_mat_group():
+    for g in bpy.data.node_groups:
+        if g.type == 'SHADER' and g.get("_droplet_mat_version") is not None:
+            return g
+    return None
+
+
 def _group_is_current(ng):
     """True if `ng` is a shader group built by this addon version."""
     return (
@@ -128,11 +198,11 @@ def ensure_droplet_mat_group(name="DropletMat"):
     An outdated group is rebuilt in place (same datablock), so every material
     already using it picks up the new internals.
     """
-    ng = bpy.data.node_groups.get(name)
+    ng = _find_owned_mat_group()          # never a user's group that shares the name
     if _group_is_current(ng):
         return ng
 
-    if ng is None or ng.type != 'SHADER':
+    if ng is None:
         ng = bpy.data.node_groups.new(name, 'ShaderNodeTree')
 
     ng.nodes.clear()
@@ -150,6 +220,7 @@ def ensure_droplet_mat_group(name="DropletMat"):
         ng, "Max Transmission Bounces", 'INPUT', 'NodeSocketInt'
     )
     s_shad = _group_socket(ng, "Limit Shadows", 'INPUT', 'NodeSocketFloat')
+    s_fb = _group_socket(ng, "EEVEE Fallback", 'INPUT', 'NodeSocketFloat')
     _group_socket(ng, "Shader", 'OUTPUT', 'NodeSocketShader')
 
     for sock, default, lo, hi in (
@@ -157,8 +228,9 @@ def ensure_droplet_mat_group(name="DropletMat"):
         (s_rough, 0.0, 0.0, 1.0),
         (s_ior, 1.333, 1.0, 3.0),
         (s_trans, 1.0, 0.0, 1.0),
-        (s_bounces, 5, 0, 32),
-        (s_shad, 0.102, 0.0, 1.0),
+        (s_bounces, 12, 0, 32),
+        (s_shad, 0.45, 0.0, 1.0),
+        (s_fb, 0.0, 0.0, 1.0),
     ):
         if hasattr(sock, "default_value"):
             sock.default_value = default
@@ -186,6 +258,17 @@ def ensure_droplet_mat_group(name="DropletMat"):
         if sname in bsdf.inputs:
             bsdf.inputs[sname].default_value = 0.5
             break
+    # Sharp clearcoat rim keeps catchlights crisp even over dark surfaces.
+    for cname in ("Coat Weight", "Clearcoat"):
+        if cname in bsdf.inputs:
+            bsdf.inputs[cname].default_value = 0.25
+            break
+    for crname in ("Coat Roughness", "Clearcoat Roughness"):
+        if crname in bsdf.inputs:
+            bsdf.inputs[crname].default_value = 0.0
+            break
+    if "Coat IOR" in bsdf.inputs:
+        bsdf.inputs["Coat IOR"].default_value = 1.45
 
     # Neutral white fallback so deep rays and shadows do not double-tint
     transp = nodes.new("ShaderNodeBsdfTransparent")
@@ -221,13 +304,31 @@ def ensure_droplet_mat_group(name="DropletMat"):
     links.new(bsdf.outputs["BSDF"], mix_depth.inputs[1])
     links.new(transp.outputs["BSDF"], mix_depth.inputs[2])
 
-    # Limit Shadows: 0 = 100% transparent shadow, 1 = 100% refractive shadow.
+    # Lens-caustic shadow: bright focused center, crisp refractive rim shadow.
+    lw_shad = nodes.new("ShaderNodeLayerWeight")
+    lw_shad.location = (-520, -440)
+    lw_shad.inputs["Blend"].default_value = 0.45
+
+    facing_pow = nodes.new("ShaderNodeMath")
+    facing_pow.operation = 'POWER'
+    facing_pow.use_clamp = True
+    facing_pow.location = (-340, -440)
+    facing_pow.inputs[1].default_value = 1.6
+    links.new(lw_shad.outputs["Facing"], facing_pow.inputs[0])
+
+    rim_shad = nodes.new("ShaderNodeMath")
+    rim_shad.operation = 'MULTIPLY'
+    rim_shad.use_clamp = True
+    rim_shad.location = (-160, -440)
+    links.new(gin.outputs["Limit Shadows"], rim_shad.inputs[0])
+    links.new(facing_pow.outputs[0], rim_shad.inputs[1])
+
     inv_shad = nodes.new("ShaderNodeMath")
     inv_shad.operation = 'SUBTRACT'
     inv_shad.use_clamp = True
-    inv_shad.location = (-160, -400)
+    inv_shad.location = (20, -440)
     inv_shad.inputs[0].default_value = 1.0
-    links.new(gin.outputs["Limit Shadows"], inv_shad.inputs[1])
+    links.new(rim_shad.outputs[0], inv_shad.inputs[1])
 
     shad_mask = nodes.new("ShaderNodeMath")
     shad_mask.operation = 'MULTIPLY'
@@ -242,7 +343,52 @@ def ensure_droplet_mat_group(name="DropletMat"):
     links.new(mix_depth.outputs["Shader"], mix_shad.inputs[1])
     links.new(transp.outputs["BSDF"], mix_shad.inputs[2])
 
-    links.new(mix_shad.outputs["Shader"], gout.inputs["Shader"])
+    # EEVEE fallback: clear center, subtle rim darkening, boosted Fresnel edge
+    # reflection so droplets read cleanly against both light and dark surfaces.
+    fres = nodes.new("ShaderNodeFresnel")
+    fres.location = (-200, -620)
+    links.new(gin.outputs["IOR"], fres.inputs["IOR"])
+    fres_boost = nodes.new("ShaderNodeMath")
+    fres_boost.operation = 'MULTIPLY'
+    fres_boost.use_clamp = True
+    fres_boost.location = (20, -620)
+    fres_boost.inputs[1].default_value = 1.45
+    links.new(fres.outputs["Fac"], fres_boost.inputs[0])
+    gloss = nodes.new("ShaderNodeBsdfGlossy")
+    gloss.location = (20, -700)
+    gloss.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+    links.new(gin.outputs["Roughness"], gloss.inputs["Roughness"])
+    lw = nodes.new("ShaderNodeLayerWeight")
+    lw.location = (-200, -820)
+    lw.inputs["Blend"].default_value = 0.35
+    rim_dark = nodes.new("ShaderNodeVectorMath")
+    rim_dark.operation = 'SCALE'
+    rim_dark.location = (-200, -980)
+    rim_dark.inputs["Scale"].default_value = 0.62
+    links.new(gin.outputs["Base Color"], rim_dark.inputs[0])
+    clear = nodes.new("ShaderNodeBsdfTransparent")
+    clear.location = (20, -820)
+    links.new(gin.outputs["Base Color"], clear.inputs["Color"])
+    rim = nodes.new("ShaderNodeBsdfTransparent")
+    rim.location = (20, -940)
+    links.new(rim_dark.outputs[0], rim.inputs["Color"])
+    mix_rim = nodes.new("ShaderNodeMixShader")
+    mix_rim.location = (240, -860)
+    links.new(lw.outputs["Facing"], mix_rim.inputs["Fac"])
+    links.new(clear.outputs["BSDF"], mix_rim.inputs[1])
+    links.new(rim.outputs["BSDF"], mix_rim.inputs[2])
+    mix_gloss = nodes.new("ShaderNodeMixShader")
+    mix_gloss.location = (460, -760)
+    links.new(fres_boost.outputs[0], mix_gloss.inputs["Fac"])
+    links.new(mix_rim.outputs["Shader"], mix_gloss.inputs[1])
+    links.new(gloss.outputs["BSDF"], mix_gloss.inputs[2])
+    mix_fb = nodes.new("ShaderNodeMixShader")
+    mix_fb.location = (600, 0)
+    links.new(gin.outputs["EEVEE Fallback"], mix_fb.inputs["Fac"])
+    links.new(mix_shad.outputs["Shader"], mix_fb.inputs[1])
+    links.new(mix_gloss.outputs["Shader"], mix_fb.inputs[2])
+    gout.location = (820, 0)
+    links.new(mix_fb.outputs["Shader"], gout.inputs["Shader"])
     ng["_droplet_mat_version"] = DROPLET_MAT_GROUP_VERSION
     return ng
 
@@ -315,6 +461,29 @@ def _set_group_input(grp, name, value):
         sock.default_value = value
 
 
+def _eevee_fallback_wanted(p, mat=None):
+    """True only when EEVEE is active and lacks real EEVEE refraction.
+
+    When Blender's EEVEE raytraced / screen-space refraction is supported and
+    enabled (`eevee_setup`), keep the real refractive Principled BSDF active
+    instead of replacing it with the Transparent BSDF fallback.
+    """
+    if not getattr(p, "eevee_setup", True):
+        return False
+    try:
+        scene = bpy.context.scene
+        if scene is None or scene.render.engine not in EEVEE_ENGINES:
+            return False
+    except Exception:
+        return False
+    if mat is not None and (
+        hasattr(mat, "use_raytrace_refraction")
+        or hasattr(mat, "use_screen_refraction")
+    ):
+        return False
+    return True
+
+
 def update_material_inputs(mat, p):
     """Update exposed shader inputs and volume absorption without rebuilding.
 
@@ -336,8 +505,11 @@ def update_material_inputs(mat, p):
     _set_group_input(grp, "IOR", p.ior)
     _set_group_input(grp, "Transmission", p.transmission)
     _set_group_input(grp, "Max Transmission Bounces",
-                     getattr(p, "max_ray_bounces", 5))
-    _set_group_input(grp, "Limit Shadows", getattr(p, "limit_shadows", 0.102))
+                     getattr(p, "max_ray_bounces", 12))
+    _set_group_input(grp, "Limit Shadows", getattr(p, "limit_shadows", 0.45))
+    _set_group_input(
+        grp, "EEVEE Fallback", 1.0 if _eevee_fallback_wanted(p, mat) else 0.0
+    )
 
     if p.absorption > 0.0:
         if vol is None:
@@ -420,7 +592,7 @@ def build_material(p, name=MATERIAL_NAME):
     group, so only input values are written. An outdated group is migrated
     in place; only a material with no droplet nodes at all is built fresh.
     """
-    mat = bpy.data.materials.get(name) or bpy.data.materials.new(name)
+    mat = _claim_material(name)           # ours only: it is safe to rebuild
     mat.use_nodes = True
 
     if update_material_inputs(mat, p):
@@ -463,18 +635,15 @@ def build_trail_material(p):
         transmission=min(p.transmission, TRAIL_TRANSMISSION_MAX),
         ior=min(2.5, p.ior + TRAIL_IOR_ADD),
     )
-    return build_material(view, name=_addon_material_name(TRAIL_MATERIAL_NAME))
+    return build_material(view, name=TRAIL_MATERIAL_NAME)
 
 
 def _refresh_material(p):
-    mat = bpy.data.materials.get(MATERIAL_NAME)
-    if mat is not None:
+    if _find_owned_material(MATERIAL_NAME) is not None:
         build_material(p)
-    trail = bpy.data.materials.get(_addon_material_name(TRAIL_MATERIAL_NAME))
-    if trail is not None:
+    if _find_owned_material(TRAIL_MATERIAL_NAME) is not None:
         build_trail_material(p)
-    micro = bpy.data.materials.get(_addon_material_name(MICRO_MATERIAL_NAME))
-    if micro is not None:
+    if _find_owned_material(MICRO_MATERIAL_NAME) is not None:
         build_micro_material(p)
 
 
@@ -528,22 +697,11 @@ class _PropsView:
         return getattr(self._base, name)
 
 
-def _addon_material_name(base):
-    """`base` if free or ours; a suffixed name if a foreign material owns it."""
-    m = bpy.data.materials.get(base)
-    if m is None:
-        return base
-    nt = m.node_tree if m.use_nodes else None
-    if nt is not None and nt.nodes.get("DropletOutput") is not None:
-        return base
-    return base + "_Generated"
-
-
 def build_micro_material(p):
     """Microdroplet liquid: same DropletMat group, slightly rougher."""
     base_rough = min(1.0, max(p.roughness, 0.0) + MICRO_ROUGHNESS_ADD)
     view = _PropsView(p, roughness=base_rough)
-    mat = build_material(view, name=_addon_material_name(MICRO_MATERIAL_NAME))
+    mat = build_material(view, name=MICRO_MATERIAL_NAME)
     _add_micro_variation(mat, base_rough, p.min_radius)
     return mat
 
@@ -820,11 +978,12 @@ def _gc_moisture_resources():
             bpy.data.materials.remove(m, do_unlink=True)
 
 
-def remove_moisture(host=None):
-    """Remove Moisture shells for `host` (all of them if None). Returns count."""
+def remove_moisture(host=None, keep=None):
+    """Remove Moisture shells for `host` (all of them if None), except `keep`.
+    Returns count."""
     n = 0
     for o in list(bpy.data.objects):
-        if not o.get("is_droplets_moisture"):
+        if not o.get("is_droplets_moisture") or o == keep:
             continue
         if host is not None and o.get("droplet_source") != host.name:
             continue
@@ -841,17 +1000,19 @@ def create_moisture_shell(context, p, host):
     """Create the Moisture object for `host` (replacing any previous one)."""
     if "interface" not in bpy.types.NodeTree.bl_rna.properties:
         raise RuntimeError("the moisture shell needs Blender 4.0 or newer")
-    remove_moisture(host)
-    mat = ensure_moisture_material(p)
-    ng = ensure_moisture_group(mat)
-    dims = host.dimensions
-    size = max(dims.x, dims.y, dims.z)
-    dist = max(MOISTURE_OFFSET_FRACTION * (size if size > 0 else 1.0),
-               MOISTURE_OFFSET_MIN)
-
-    me = bpy.data.meshes.new("Moisture")        # empty: geometry comes from GN
-    obj = bpy.data.objects.new("Moisture", me)
+    # Build the new shell first and only then retire the old one, so a failure
+    # leaves the previous shell exactly as it was.
+    me = obj = None
     try:
+        mat = ensure_moisture_material(p)
+        ng = ensure_moisture_group(mat)
+        dims = host.dimensions
+        size = max(dims.x, dims.y, dims.z)
+        dist = max(MOISTURE_OFFSET_FRACTION * (size if size > 0 else 1.0),
+                   MOISTURE_OFFSET_MIN)
+
+        me = bpy.data.meshes.new("Moisture")    # empty: geometry comes from GN
+        obj = bpy.data.objects.new("Moisture", me)
         obj["is_droplets_moisture"] = True
         obj["droplet_source"] = host.name
         obj.visible_shadow = False              # haze must not shade the scene
@@ -863,10 +1024,48 @@ def create_moisture_shell(context, p, host):
         mod[ids["Host"]] = host
         mod[ids["Distance"]] = dist
         obj.update_tag()
+        remove_moisture(host, keep=obj)
+        _tidy_name(obj, "Moisture")
     except BaseException:
         _discard(obj, me, None)
+        _gc_moisture_resources()                # drop what this attempt created
         raise
     return obj
+
+
+def _tidy_name(obj, base):
+    """Give a freshly built replacement its plain name once the old one is gone."""
+    if obj.name != base and bpy.data.objects.get(base) is None:
+        obj.name = base
+
+
+def cleanup_unused_addon_data():
+    """Remove add-on-owned materials and node groups that nothing uses.
+
+    Only datablocks carrying one of our own markers are ever considered, and
+    only when they have no users (a fake user counts as a user), so a user's
+    own materials and node groups are never touched. Returns the count.
+    """
+    mat_keys = (OWNER_KEY, "_droplet_moisture", "_droplet_film",
+                "_droplet_coldhaze")
+    grp_keys = ("_droplet_mat_version", "_droplet_flow_gn",
+                "_droplet_moisture_gn", "_droplet_coldhaze_gn",
+                "_droplet_formation_gn")
+    removed = 0
+    changed = True
+    while changed:                  # a group frees the material it points at
+        changed = False
+        for m in list(bpy.data.materials):
+            if m.users == 0 and any(m.get(k) for k in mat_keys):
+                bpy.data.materials.remove(m)
+                removed += 1
+                changed = True
+        for g in list(bpy.data.node_groups):
+            if g.users == 0 and any(g.get(k) is not None for k in grp_keys):
+                bpy.data.node_groups.remove(g)
+                removed += 1
+                changed = True
+    return removed
 
 
 def update_moisture(self, context):
@@ -945,8 +1144,8 @@ def _build_film_nodes(mat):
 
     bsdf = N.new("ShaderNodeBsdfPrincipled")
     bsdf.location = (180, 160)
-    bsdf.inputs["Base Color"].default_value = (0.90, 0.94, 0.98, 1.0)
-    bsdf.inputs["Roughness"].default_value = 0.06
+    bsdf.inputs["Base Color"].default_value = (0.94, 0.97, 1.0, 1.0)
+    bsdf.inputs["Roughness"].default_value = 0.03
     bsdf.inputs["IOR"].default_value = 1.333
     for tname in ("Transmission Weight", "Transmission"):
         if tname in bsdf.inputs:
@@ -1639,11 +1838,12 @@ def _gc_haze_resources():
             bpy.data.materials.remove(m, do_unlink=True)
 
 
-def remove_haze(host=None):
-    """Remove cold-haze shells for `host` (all of them if None). Returns count."""
+def remove_haze(host=None, keep=None):
+    """Remove cold-haze shells for `host` (all of them if None), except `keep`.
+    Returns count."""
     n = 0
     for o in list(bpy.data.objects):
-        if not o.get("is_droplets_coldhaze"):
+        if not o.get("is_droplets_coldhaze") or o == keep:
             continue
         if host is not None and o.get("droplet_source") != host.name:
             continue
@@ -1669,7 +1869,8 @@ def create_haze_shell(context, p, host):
     me = obj = ng = None
     step = "removing the previous shell"
     try:
-        remove_haze(host)
+        # The old shell is retired only after the new one is built (below),
+        # so a failure here leaves the previous haze untouched.
         step = "building the haze material"
         mat = ensure_haze_material(p)
         step = "measuring the target"
@@ -1702,8 +1903,12 @@ def create_haze_shell(context, p, host):
         mod.node_group = ng
         obj.hide_viewport = obj.hide_render = not p.haze_enable
         obj.update_tag()
+        step = "removing the previous shell"
+        remove_haze(host, keep=obj)
+        _tidy_name(obj, "ColdHaze")
     except BaseException as exc:
         _discard(obj, me, ng)
+        _gc_haze_resources()                    # drop what this attempt created
         if isinstance(exc, Exception):
             raise RuntimeError(f"{step}: {exc}") from exc
         raise
@@ -1984,6 +2189,24 @@ class DropletProps(bpy.types.PropertyGroup):
         subtype='FACTOR', update=update_film,
         description="How strongly the film bends light at its edges "
                     "(updates live)")
+    flow_gravity: FloatVectorProperty(
+        name="Flow Direction", subtype='DIRECTION', size=3,
+        default=(0.0, 0.0, -1.0),
+        description="Direction droplets run along the surface (default: "
+                    "straight down). Change it for a tilted or rotated target "
+                    "so the flow follows the intended 'downhill'")
+    flow_gravity_local: BoolProperty(
+        name="Relative to Object", default=False,
+        description="Rotate Flow Direction with the target object, so a "
+                    "tilted or rotated target still flows down its own -Z")
+    flow_meander: FloatProperty(
+        name="Meander", default=1.0, min=0.0, max=2.5,
+        description="How irregularly runs wander from straight downhill "
+                    "(0 = straight)")
+    flow_stick: FloatProperty(
+        name="Stick-Slip", default=0.5, min=0.0, max=1.0, subtype='FACTOR',
+        description="Speed variation: slow stretches and brief stalls where "
+                    "a droplet hesitates (0 = steady speed)")
     flow_speed: FloatProperty(
         name="Flow Speed", default=1.0, min=0.2, max=4.0,
         description="Higher = faster runs (frames per run = 100 / speed)")
@@ -1995,8 +2218,10 @@ class DropletProps(bpy.types.PropertyGroup):
         name="Embed", default=0.5, min=0.0, max=1.0,
         description="How deep the droplet sinks into the surface")
     spacing: FloatProperty(
-        name="Spacing", default=0.9, min=0.0, max=1.5,
-        description="Overlap control. 1 = touching, below 1 = overlap allowed")
+        name="Spacing", default=0.9, min=MIN_SPACING_EFFECTIVE, max=1.5,
+        description="Overlap control. 1 = touching, below 1 = overlap allowed "
+                    "(the lowest value is the one the density model plans "
+                    "with, so the predicted count matches what placement does)")
     streak: FloatProperty(
         name="Streak", default=1.0, min=1.0, max=MAX_ASPECT,
         description="Stretch bigger droplets downward, as if running "
@@ -2041,15 +2266,15 @@ class DropletProps(bpy.types.PropertyGroup):
                     "depends on droplet size and scene scale)",
         update=update_values)
     max_ray_bounces: IntProperty(
-        name="Max Transmission Bounces", default=5, min=0, max=32,
+        name="Max Transmission Bounces", default=12, min=0, max=32,
         description="Artistic workaround: blend transmission rays past this "
                     "bounce count to neutral transparent (0 = unlimited; does "
                     "not alter Blender's render bounce settings)",
         update=update_values)
     limit_shadows: FloatProperty(
-        name="Limit Shadows", default=0.102, min=0.0, max=1.0,
-        description="How much refractive shadow is kept (0 = clear/caustic "
-                    "pass-through, 1 = full refractive shadow)",
+        name="Limit Shadows", default=0.45, min=0.0, max=1.0,
+        description="Rim shadow strength (0 = clear/caustic pass-through, "
+                    "1 = full refractive rim shadow)",
         update=update_values)
     eevee_setup: BoolProperty(
         name="EEVEE Refraction", default=True, update=update_eevee,
@@ -2067,6 +2292,16 @@ class DropletProps(bpy.types.PropertyGroup):
     diag_placed_count: IntProperty(
         name="Placed Count", default=0, min=0,
         description="Actual droplets placed in the last run",
+    )
+    diag_micro_target_count: IntProperty(
+        name="Micro Target", default=0, min=0,
+        description="Microdroplets requested in the last run, after the free "
+                    "surface left by the main droplets was taken into account",
+    )
+    diag_micro_placed_count: IntProperty(
+        name="Micro Placed", default=0, min=0,
+        description="Microdroplets the collision system actually placed in the "
+                    "last run (below the target means the surface is full)",
     )
 
     # --- Animation (Chunk 4); only used by Generate Animation ---------------
@@ -2235,6 +2470,12 @@ class SurfaceSampler:
         self.mw = mw.copy()
         self.mw_inv = mw.inverted_safe()
         self.nmat = self.mw_inv.to_3x3().transposed()
+        # A mirroring transform (negative determinant) reverses triangle
+        # winding in world space, so a cross-product normal built from the
+        # transformed vertices points INTO the surface. nearest() gets its
+        # normals from the BVH, which already corrects for this, so
+        # candidates() must flip too or the two disagree.
+        self._mirrored = self.mw.to_3x3().determinant() < 0.0
         self._bvh = bvh
         # True  -> BVH was built from world-space triangles (needed whenever
         #          the object matrix is not a similarity, e.g. non-uniform
@@ -2338,26 +2579,32 @@ class SurfaceSampler:
         chosen = np.searchsorted(self.cum_areas, u, side='right')
         np.clip(chosen, 0, len(self.tri_idx) - 1, out=chosen)
 
-        mw = self.mw
-        verts_co = self.verts_co
-        tri_idx = self.tri_idx
-        out = []
-        for idx in chosen.tolist():
-            i0, i1, i2 = tri_idx[idx]
-            a = mw @ Vector(verts_co[i0])
-            b = mw @ Vector(verts_co[i1])
-            c = mw @ Vector(verts_co[i2])
-            nrm = (b - a).cross(c - a)
-            nlen = nrm.length
-            if not (nlen > 1e-12 and math.isfinite(nlen)):
-                continue
-            nrm /= nlen
-            r1, r2 = rng.random(), rng.random()
-            if r1 + r2 > 1.0:
-                r1, r2 = 1.0 - r1, 1.0 - r2
-            pos = a + r1 * (b - a) + r2 * (c - a)
-            out.append((pos, nrm))
-        return out
+        # All the maths in NumPy; only the two Vectors each consumer needs are
+        # created per sample (the loop used to allocate ~15). Random numbers
+        # are drawn in the same order as before: the n area picks above, then
+        # a pair per non-degenerate triangle.
+        a4 = np.array(self.mw, dtype=np.float64)
+        m3, tr = a4[:3, :3], a4[:3, 3]
+        v = self.verts_co[self.tri_idx[chosen]].astype(np.float64) @ m3.T + tr
+        a, b, c = v[:, 0], v[:, 1], v[:, 2]
+        nrm = np.cross(b - a, c - a)
+        nlen = np.linalg.norm(nrm, axis=1)
+        ok = np.isfinite(nlen) & (nlen > 1e-12)
+        a, b, c, nrm, nlen = a[ok], b[ok], c[ok], nrm[ok], nlen[ok]
+        nrm /= nlen[:, None]
+        if self._mirrored:
+            nrm = -nrm
+        k = len(a)
+        if k == 0:
+            return []
+        r = np.fromiter((rng.random() for _ in range(2 * k)),
+                        dtype=np.float64, count=2 * k).reshape(k, 2)
+        r1, r2 = r[:, 0], r[:, 1]
+        fold = (r1 + r2) > 1.0
+        r1, r2 = np.where(fold, 1.0 - r1, r1), np.where(fold, 1.0 - r2, r2)
+        pos = a + r1[:, None] * (b - a) + r2[:, None] * (c - a)
+        return [(Vector(p), Vector(q))
+                for p, q in zip(pos.tolist(), nrm.tolist())]
 
     def nearest(self, world_point):
         """Nearest point on the world-space surface, in the *world* metric.
@@ -2647,7 +2894,76 @@ class MeshBuffer:
         co, faces, _layers = self._build()
         return co, faces
 
+    def _build_np(self):
+        """Same mesh as _build(), as flat NumPy arrays (no Python lists):
+        coords (n, 3) float32, the vertex index of every face corner, each
+        face's first corner and corner count, and each face's layer."""
+        if self._chunks:
+            co = np.concatenate(self._chunks, axis=0)
+        else:
+            co = np.zeros((0, 3), dtype=np.float32)
+        loops, totals, layers = [], [], []
+        for topo, bases, lays in self._groups.values():
+            b = np.asarray(bases, dtype=np.int64)[:, None, None]
+            lay = np.asarray(lays, dtype=np.int32)
+            for arr in (topo.tris, topo.quads):
+                if len(arr):
+                    loops.append((b + arr[None]).reshape(-1))
+                    totals.append(np.full(len(bases) * len(arr), arr.shape[1],
+                                          dtype=np.int32))
+                    layers.append(np.repeat(lay, len(arr)))   # same face order
+        if not loops:
+            e = np.zeros(0, dtype=np.int32)
+            return co, e, e, e, e
+        loop_total = np.concatenate(totals)
+        loop_start = (np.cumsum(loop_total) - loop_total).astype(np.int32)
+        return (co, np.concatenate(loops).astype(np.int32), loop_start,
+                loop_total, np.concatenate(layers))
+
+    def _to_mesh_fast(self, me, smooth):
+        co, loops, starts, totals, face_layer = self._build_np()
+        nv, nf = len(co), len(starts)
+        if nf == 0:
+            raise ValueError("no faces")
+        me.vertices.add(nv)
+        me.vertices.foreach_set("co", co.ravel())
+        me.loops.add(len(loops))
+        me.loops.foreach_set("vertex_index", loops)
+        me.polygons.add(nf)
+        me.polygons.foreach_set("loop_start", starts)
+        try:
+            me.polygons.foreach_set("loop_total", totals)  # needed before 3.6
+        except Exception:
+            pass                       # read-only in newer Blender: derived
+        me.update(calc_edges=True)
+        # Verify instead of trusting: counts, and the first/last face layout.
+        if len(me.vertices) != nv or len(me.polygons) != nf:
+            raise RuntimeError("mesh counts differ after foreach_set")
+        for i in (0, nf // 2, nf - 1):
+            poly = me.polygons[i]
+            if poly.loop_start != int(starts[i]) or poly.loop_total != int(totals[i]):
+                raise RuntimeError("face layout differs after foreach_set")
+        self._finish_mesh(me, smooth, face_layer)
+
+    def _finish_mesh(self, me, smooth, face_layer):
+        if smooth and len(me.polygons):
+            me.polygons.foreach_set(
+                "use_smooth", np.ones(len(me.polygons), dtype=np.bool_))
+        if len(face_layer) and face_layer.any() and len(me.polygons) == len(face_layer):
+            me.polygons.foreach_set("material_index", face_layer)
+        me.update()
+
     def to_mesh(self, me, smooth=True):
+        if FAST_MESH_BUILD:
+            try:
+                self._to_mesh_fast(me, smooth)
+                return
+            except Exception as exc:
+                _log.warning("Fast mesh build failed (%s); using from_pydata", exc)
+                try:
+                    me.clear_geometry()      # drop anything half-written
+                except Exception:
+                    pass
         co, faces, face_layer = self._build()
         me.from_pydata(co.tolist(), [], faces)
         if smooth and len(me.polygons):
@@ -2722,8 +3038,26 @@ def _uv_template(u_seg, v_seg):
     return tpl
 
 
-def build_stagnant_droplet(bm, pos, t, b, n, r, props, rng):
-    """Return (coords (N, 3), Topology). `bm` is unused (API compatibility)."""
+def adaptive_segments(base, r, r_ref, lo=GEOM_SEG_MIN, hi=GEOM_SEG_MAX):
+    """Even segment count for a droplet of radius r.
+
+    `base` is the Segments setting, `r_ref` the largest droplet radius.  The
+    count follows sqrt(r / r_ref): GEOM_SEG_BOOST x base for the largest
+    droplet, never below GEOM_SEG_RATIO_MIN x base (and `lo`) for the rest.
+    """
+    if r_ref <= 0.0 or r <= 0.0:
+        return int(max(lo, base))
+    f = GEOM_SEG_BOOST * math.sqrt(min(r / r_ref, 1.0))
+    f = max(f, GEOM_SEG_RATIO_MIN)
+    n = int(round(base * f / 2.0)) * 2
+    return int(min(max(n, lo), hi))
+
+
+def build_stagnant_droplet(bm, pos, t, b, n, r, props, rng, segments=None):
+    """Return (coords (N, 3), Topology). `bm` is unused (API compatibility).
+
+    `segments` overrides props.segments (adaptive resolution, see
+    adaptive_segments); without it the old behaviour applies."""
     sx, sy, sz = droplet_axes(
         r, props.max_radius, props.height, props.streak, rng.random(),
         getattr(props, "height_min", HEIGHT_MIN),
@@ -2740,7 +3074,8 @@ def build_stagnant_droplet(bm, pos, t, b, n, r, props, rng):
     amp3 = rng.uniform(0.01, 0.035)
     slope = math.sqrt(max(0.0, 1.0 - n.z * n.z))
 
-    tpl = _uv_template(props.segments, max(4, props.segments // 2))
+    seg = int(props.segments if segments is None else segments)
+    tpl = _uv_template(seg, max(4, seg // 2))
 
     # cos(k*theta + phase) via angle addition: no trig per droplet.
     radial = tpl.horiz * (
@@ -2767,8 +3102,8 @@ def build_stagnant_droplet(bm, pos, t, b, n, r, props, rng):
     return co, tpl.topo
 
 
-def build_droplet(bm, pos, t, b, n, r, props, rng):
-    return build_stagnant_droplet(bm, pos, t, b, n, r, props, rng)
+def build_droplet(bm, pos, t, b, n, r, props, rng, segments=None):
+    return build_stagnant_droplet(bm, pos, t, b, n, r, props, rng, segments)
 
 
 # ----------------------------------------------------------------------------
@@ -2884,21 +3219,22 @@ class CollisionGrid:
     def collides_footprint(self, fp):
         if not self.enabled:
             return False
+        cells = self.cells
+        if not cells:
+            return False
         spacing = self.spacing
         c = self.cell
         ext = fp.extent(spacing)
-        reach = max(1, math.ceil(
-            (ext + self._stored_extent) * (1.0 + CELL_MARGIN) / c - 1e-9))
+        # A stored centre can only matter within `span` of this one, so only the
+        # cells spanning [p - lim, p + lim] are visited: 1-2 per axis for a small
+        # droplet, instead of a fixed 3 (27 lookups -> typically 1-8).
+        span = (ext + self._stored_extent) * (1.0 + CELL_MARGIN)
         px, py, pz = fp.x, fp.y, fp.z
-        kx, ky, kz = int(px // c), int(py // c), int(pz // c)
         spheres = fp.spheres
-        cells = self.cells
-        rng = range(-reach, reach + 1)
-        for dx in rng:
-            for dy in rng:
-                for dz in rng:
-                    for qx, qy, qz, qext, qs in cells.get(
-                            (kx + dx, ky + dy, kz + dz), ()):
+        for ix in range(int((px - span) // c), int((px + span) // c) + 1):
+            for iy in range(int((py - span) // c), int((py + span) // c) + 1):
+                for iz in range(int((pz - span) // c), int((pz + span) // c) + 1):
+                    for qx, qy, qz, qext, qs in cells.get((ix, iy, iz), ()):
                         ex, ey, ez = px - qx, py - qy, pz - qz
                         lim = ext + qext
                         if ex * ex + ey * ey + ez * ez > lim * lim * (1.0 + 1e-9):
@@ -3063,7 +3399,9 @@ def iter_build_droplets(bm, sample, rng, p, stats, records=None, conform=None,
             t, b = fp.basis
         else:
             t, b = flow_basis(n, rng, p.streak_jitter)
-        co, topo = build_droplet(bm, pos, t, b, n, r, p, rng)
+        co, topo = build_droplet(
+            bm, pos, t, b, n, r, p, rng,
+            segments=adaptive_segments(p.segments, r, p.max_radius))
         if conform is not None:
             co = conform(co, pos, n)
         first = bm.append(co, topo)
@@ -3082,18 +3420,24 @@ def generate_droplets(bm, sample, rng, p, stats, records=None, conform=None):
 # Microdroplet layer (Stage 1)
 # ----------------------------------------------------------------------------
 def micro_radius(u, r_lo, r_hi):
-    """Quantile function of the two-tier micro size distribution (u in 0..1).
+    """Quantile function of the three-tier micro size distribution (0..1).
 
-    Fine tier (70%): small, biased toward the low end. Medium tier (30%):
-    spread evenly across the upper half of the range, so the layer has
-    droplets big enough to read. Continuous and monotonic at the tier join.
+    Fine (58%): the smallest droplets that still read, packed toward the
+    low end.  Medium (32%): spread evenly, the visible variation.  Large
+    (10%): occasional beads at the top of the micro range, mostly near the
+    tier's lower edge.  Continuous and monotonic at both joins.
     """
-    fine = 1.0 - MICRO_MEDIUM_SHARE
-    if u < fine:
-        g = MICRO_TIER_SPLIT * (u / fine) ** MICRO_FINE_BIAS
+    fine_end = MICRO_FINE_SHARE
+    med_end = 1.0 - MICRO_LARGE_SHARE
+    if u < fine_end:
+        g = MICRO_FINE_FLOOR + (MICRO_FINE_TOP - MICRO_FINE_FLOOR) \
+            * (u / fine_end) ** MICRO_FINE_POWER
+    elif u < med_end:
+        t = (u - fine_end) / (med_end - fine_end)
+        g = MICRO_FINE_TOP + (MICRO_MEDIUM_TOP - MICRO_FINE_TOP) * t
     else:
-        t = (u - fine) / MICRO_MEDIUM_SHARE
-        g = MICRO_TIER_SPLIT + (1.0 - MICRO_TIER_SPLIT) * t
+        t = (u - med_end) / MICRO_LARGE_SHARE
+        g = MICRO_MEDIUM_TOP + (1.0 - MICRO_MEDIUM_TOP) * t ** MICRO_LARGE_POWER
     return r_lo + (r_hi - r_lo) * g
 
 
@@ -3109,13 +3453,15 @@ def micro_size_moments(r_lo, r_hi, n=256):
 
 class MicroPlan:
     __slots__ = ("props", "rng", "sample", "stats", "radius", "area",
-                 "mean_r", "cap", "full_count")
+                 "mean_r", "cap", "full_count", "sampler", "conformed")
 
     def __init__(self, props, rng, sample, stats, radius, area, mean_r,
-                 cap, full_count):
+                 cap, full_count, sampler=None):
         self.props, self.rng, self.sample, self.stats = props, rng, sample, stats
         self.radius, self.area, self.mean_r = radius, area, mean_r
         self.cap, self.full_count = cap, full_count
+        self.sampler = sampler
+        self.conformed = 0            # droplets that needed curvature conforming
 
     @property
     def capped(self):
@@ -3165,7 +3511,7 @@ def make_micro_plan(context, p, sampler, area):
         return micro_radius(rng_.random(), r_lo, r_hi)
 
     return MicroPlan(mp, rng, sample, PlacementStats(count), radius, area,
-                     mean_r, cap, full)
+                     mean_r, cap, full, sampler)
 
 
 def retarget_micro(micro, main_stats, main_p):
@@ -3207,19 +3553,49 @@ class _MicroGrid:
         self.own.add(pos, r)
 
 
-def iter_build_micro(bm, micro, main_grid):
+# A microdroplet is flat and sunk in (MICRO_EMBED), so it tolerates a little
+# curvature. Over one droplet radius the surface may fall away (convex) or rise
+# (concave) by this fraction of the radius before the droplet visibly floats
+# or buries itself. On a surface of curvature radius R that is R < r / (2 * tol),
+# i.e. only real fillets and small details; walls and bottles stay on the
+# fast path.
+MICRO_CONFORM_TOL = 0.15
+
+
+def micro_needs_conform(sampler, pos, n, r, t, b):
+    """Probe the surface one radius away along both tangents; True when it
+    leaves the tangent plane by more than MICRO_CONFORM_TOL * r."""
+    if sampler is None or sampler._bvh is None:
+        return False
+    tol = MICRO_CONFORM_TOL * r
+    for axis in (t, b):
+        res = sampler.nearest(pos + axis * r)
+        if res is None:
+            return True
+        q, _qn, _d = res
+        if abs((q - pos).dot(n)) > tol:
+            return True
+    return False
+
+
+def iter_build_micro(bm, micro, main_grid, conform=None):
     mp, rng = micro.props, micro.rng
     grid = _MicroGrid(main_grid, mp)
-    mid_r = mp.min_radius + (mp.max_radius - mp.min_radius) * MICRO_TIER_SPLIT
+    main_p = getattr(mp, "_base", mp)      # the user's props: Segments, main radius
     for pos, n, r in place_droplets(micro.sample, rng, mp, grid, micro.stats,
                                     radius=micro.radius):
         mp.height = rng.uniform(*MICRO_HEIGHT)
         mp.streak = rng.uniform(1.0, MICRO_STREAK_MAX)
-        mp.segments = MICRO_SEGMENTS_MEDIUM if r > mid_r else MICRO_SEGMENTS
         t, b = flow_basis(n, rng, math.pi)          # random in-plane rotation
-        # shortcut: no curvature conform; r is mm-scale so the sagitta is
-        # far below the embed depth. Upgrade if floating shows on tight curves.
-        co, topo = build_stagnant_droplet(bm, pos, t, b, n, r, mp, rng)
+        seg = adaptive_segments(main_p.segments, r, main_p.max_radius,
+                                lo=MICRO_SEGMENTS)
+        co, topo = build_stagnant_droplet(bm, pos, t, b, n, r, mp, rng, seg)
+        # Fast path on gentle surfaces; conform only where a probe says the
+        # surface bends away under this droplet (see MICRO_CONFORM_TOL).
+        if conform is not None and micro_needs_conform(
+                micro.sampler, pos, n, r, t, b):
+            co = conform(co, pos, n)
+            micro.conformed += 1
         bm.append(co, topo, layer=LAYER_MICRO)
         yield micro.stats.placed
 
@@ -3233,7 +3609,7 @@ def iter_build_layers(bm, sample, rng, p, stats, micro=None, conform=None,
                                  grid=main_grid):
         yield stats.placed
     if flow is not None:
-        flow.plan = plan_flow(flow, flow.records, p, None)
+        flow.plan = yield from iter_plan_flow(flow, flow.records, p, None)
         for m in flow.plan.movers:          # keep microdroplets off trails + beads
             clear = (FLOW_HALF_WIDTH * m.width + 2.0 * FLOW_BEAD_SIZE[1]) \
                 * m.r0 * 1.3
@@ -3241,7 +3617,7 @@ def iter_build_layers(bm, sample, rng, p, stats, micro=None, conform=None,
                 main_grid.add(pt, clear)
     if micro is not None:
         retarget_micro(micro, stats, p)
-        yield from iter_build_micro(bm, micro, main_grid)
+        yield from iter_build_micro(bm, micro, main_grid, conform)
 
 
 # ----------------------------------------------------------------------------
@@ -3252,7 +3628,9 @@ def iter_build_layers(bm, sample, rng, p, stats, micro=None, conform=None,
 # ----------------------------------------------------------------------------
 FLOW_MIN_SLOPE = 0.25         # sin(angle to horizontal) needed to start flowing
 FLOW_STEP = 0.6               # path step, in droplet radii
-FLOW_SEGMENTS = 16            # waypoints per path (displacement is piecewise linear)
+FLOW_SEGMENTS = 32            # waypoints per path (displacement is piecewise linear)
+FLOW_NORMAL_FLIP_DOT = -0.2   # reject a step whose surface normal turns past ~100 deg (thin sheet, other side)
+FLOW_DRIFT = 0.07             # slow lateral heading bias (large-scale meander)
 FLOW_MAX_MERGES = 6
 FLOW_ACCEL = 0.3              # fraction of the run spent speeding up
 FLOW_DECEL = 0.25             # fraction of the run spent slowing to a stop
@@ -3261,10 +3639,13 @@ FLOW_EVENT_FRAMES = 10.0      # frames a merge takes
 FLOW_SPEED_FRAMES = 100.0     # typical run time at Flow Speed 1
 FLOW_START_WINDOW = 60.0      # starts are spread over this many frames
 FLOW_SEPARATION = 3.0         # min distance between movers, in max radii
-FLOW_RING_SPACING = 0.35      # ring spacing along the rivulet, in radii
-FLOW_PROFILE_VERTS = 9        # vertices across the rivulet (rounder meniscus)
+FLOW_RING_SPACING = 0.25      # ring spacing along the rivulet, in radii
+FLOW_PROFILE_VERTS = 11       # vertices across the rivulet (rounder meniscus)
 FLOW_HALF_WIDTH = 0.50        # rivulet half-width, in droplet radii (was 0.40)
-FLOW_HEIGHT = 0.85            # rivulet height / half-width (was 0.55)
+FLOW_HEIGHT = 0.55            # rivulet height / half-width (was 0.85: tube-like)
+FLOW_PROFILE_POWER = 2.0      # cross-section sin(t)^p: 0.5 = ellipse (vertical edges), 2 = parabola (finite contact angle)
+FLOW_TIP_LEN = 0.06           # fraction of the run over which the trail start tapers in
+FLOW_TIP_MIN = 0.30           # width at the very start, fraction of full
 FLOW_TAPER_START = 0.70       # width at the rivulet's start, fraction of full
 FLOW_MIN_HALF_WIDTH = 0.30    # width floor, in main Min Radius (thin trails)
 # Two trail types, like real glass: long straight threads and wide wobbly runs.
@@ -3289,7 +3670,7 @@ LAYER_TRAIL = 1               # material slot 1 of the Droplets_Flow object
 # material turns into relief, so the trail reads like a height map: soft wet
 # area with lit edges, plus the geometry trail and beads on top.
 LAYER_FILM = 2                # material slot 2 of the Droplets_Flow object
-FILM_PROFILE_VERTS = 11       # vertices across the film
+FILM_PROFILE_VERTS = 15       # vertices across the film
 FILM_WIDTH_MUL = 2.4          # film half-width vs trail half-width (x Film Width)
 FILM_MIN_OVER_TRAIL = 1.15    # film is always at least this much wider
 FILM_OFFSET_FRACTION = 0.03   # lift off the surface, fraction of mover radius
@@ -3298,16 +3679,17 @@ FILM_ATTR = "trail_mask"
 FILM_MAT_NAME = "Droplet_Trail_Film"
 FILM_MAT_VERSION = 1          # bump to rebuild flagged film materials
 FILM_MAX_ALPHA = 0.85         # alpha at Strength 1 and full mask
-FILM_BUMP_DISTANCE = 0.003    # relief height (scene units) at full mask
+FILM_BUMP_DISTANCE = 0.0045   # relief height (scene units) at full mask
 FILM_GRAIN_SCALE = 3.0        # grain frequency = 1 / (FILM_GRAIN_SCALE x max radius)
-# Trail material: same liquid, a little less clear so the thin film catches
-# light at its edges instead of vanishing into the surface behind it.
+# Trail material: same crystal-clear liquid so trails glisten instead of
+# looking frosted or milky.
 TRAIL_MATERIAL_NAME = "Droplet_Water_Trail"
-TRAIL_TRANSMISSION_MAX = 0.90
-TRAIL_ROUGHNESS_ADD = 0.03
-TRAIL_IOR_ADD = 0.06
+TRAIL_TRANSMISSION_MAX = 0.98
+TRAIL_ROUGHNESS_ADD = 0.008
+TRAIL_IOR_ADD = 0.02
 FLOW_ABSORB_NEVER = 1.0e9
-FLOW_ATTRS_VEC = (["flow_c"] + [f"flow_d{k}" for k in range(FLOW_SEGMENTS)]
+FLOW_ATTRS_VEC = (["flow_c", "flow_tan"]
+                  + [f"flow_d{k}" for k in range(FLOW_SEGMENTS)]
                   + ["flow_ef0", "flow_ef1", "flow_ds0", "flow_ds1",
                      "flow_absdir"])
 FLOW_ATTRS_FLOAT = ["flow_start", "flow_dur", "flow_abs", "flow_reveal"]
@@ -3352,11 +3734,12 @@ class FlowJob:
         self.height_ref = height_ref
         self.records = []
         self.plan = None
+        self.static_records = None
 
 
 class FlowMover:
     __slots__ = ("rec", "pts", "nrm", "s", "total", "start", "dur", "events",
-                 "r0", "kind", "width", "wobble")
+                 "r0", "kind", "width", "wobble", "prog", "vseg", "stretch")
 
 
 class FlowPlan:
@@ -3366,33 +3749,93 @@ class FlowPlan:
         self.end_frame = end_frame
 
 
-def trace_flow_path(sampler, pos, n, r0, length, rng, wander=1.0):
-    """Walk downhill along the evaluated surface. Returns (pts, normals)."""
+def _flow_gravity(p, mw=None):
+    """Unit flow direction ('down'), optionally rotated with the target.
+
+    With Relative to Object on, the Flow Direction is taken in the target's
+    own axes, so a tilted or rotated object still runs down its own -Z.
+    """
+    g = np.array(getattr(p, "flow_gravity", (0.0, 0.0, -1.0)), dtype=np.float64)
+    if mw is not None and getattr(p, "flow_gravity_local", False):
+        g = np.array(mw.to_3x3(), dtype=np.float64) @ g
+    n = float(np.linalg.norm(g))
+    return g / n if n > 1e-6 else np.array([0.0, 0.0, -1.0])
+
+
+def trace_flow_path(sampler, pos, n, r0, length, rng, wander=1.0,
+                    gravity=None, restore=0.25):
+    """Follow the surface downhill. Returns (pts, normals).
+
+    The heading is a damped random walk around straight downhill (water
+    meanders irregularly, not sinusoidally) with inertia, rare sideways kicks
+    where the droplet "catches" on the surface, and tolerance: a failed step
+    tries several nearby headings before it counts as stuck, and a short flat
+    patch is coasted over on momentum, so a run no longer dies at the first
+    hiccup. A slow correlated drift adds large-scale meander on top of the
+    short-range jitter (strong on wide trails, almost none on thin ones,
+    because `restore` pulls thin trails back to straight harder).
+    """
     step = FLOW_STEP * r0
-    lam1 = length * rng.uniform(0.35, 0.6)
-    lam2 = length * rng.uniform(0.2, 0.3)
-    ph1, ph2 = rng.uniform(0, 2 * math.pi), rng.uniform(0, 2 * math.pi)
-    amp1 = rng.uniform(0.2, 0.4) * wander
-    amp2 = rng.uniform(0.05, 0.12) * wander
+    g = Vector(tuple(gravity)) if gravity is not None else Vector((0.0, 0.0, -1.0))
+    g.normalize()
     p, nn = Vector(pos), Vector(n)
     pts, nrm = [tuple(p)], [tuple(nn)]
     s = 0.0
-    for _ in range(int(length / step * 2) + 10):
-        g = Vector((0.0, 0.0, -1.0))
-        d = g - nn * g.dot(nn)
-        if d.length < FLOW_MIN_SLOPE * 0.8:
+    heading = 0.0
+    prev = None
+    coast = 0
+    fails = 0
+    sigma = 0.12 * wander
+    kick = 0.025 * wander
+    nsteps = int(length / step * 2) + 10
+    drift = _smooth_noise(nsteps, 12.0, rng)          # slow lateral bias
+    for it in range(nsteps):
+        down = g - nn * g.dot(nn)
+        if down.length >= FLOW_MIN_SLOPE * 0.8:
+            d0 = down.normalized()
+            coast = 6
+        elif prev is not None and coast > 0:
+            d0 = prev - nn * prev.dot(nn)
+            if d0.length < 1e-6:
+                break
+            d0.normalize()
+            coast -= 1
+        else:
             break                                    # surface too flat to run on
-        d.normalize()
-        ang = (amp1 * math.sin(2 * math.pi * s / lam1 + ph1)
-               + amp2 * math.sin(2 * math.pi * s / lam2 + ph2))
-        d = Quaternion(nn, ang) @ d
-        res = sampler.nearest(p + d * step)
-        if res is None:
+        heading = (heading * (1.0 - restore) + sigma * rng.gauss(0.0, 1.0)
+                   + FLOW_DRIFT * wander * drift[it])
+        if kick > 0.0 and rng.random() < kick:
+            heading += rng.choice((-1.0, 1.0)) * rng.uniform(0.25, 0.6)
+        base = max(-1.0, min(1.0, heading))
+        moved = False
+        for off in (0.0, 0.35, -0.35, 0.8, -0.8):    # try nearby headings
+            d = Quaternion(nn, max(-1.4, min(1.4, base + off))) @ d0
+            if prev is not None:                     # inertia
+                pt_ = prev - nn * prev.dot(nn)
+                if pt_.length > 1e-6:
+                    d = d * 0.7 + pt_.normalized() * 0.3
+                    d = d - nn * d.dot(nn)
+                    if d.length < 1e-6:
+                        continue
+                    d.normalize()
+            res = sampler.nearest(p + d * step)
+            if res is None:
+                continue
+            q, qn, dist = res
+            if (dist > 2.0 * step or (q - p).dot(d) < 0.2 * step
+                    or qn.dot(nn) < FLOW_NORMAL_FLIP_DOT):
+                continue            # off the surface, stuck, or jumped to the far side
+            moved = True
+            heading = base + 0.5 * off
             break
-        q, qn, dist = res
-        if dist > 1.5 * step or (q - p).dot(d) < 0.3 * step:
-            break                                    # off the surface, or stuck
+        if not moved:
+            fails += 1
+            if fails > 3:
+                break
+            continue
+        fails = 0
         s += (q - p).length
+        prev = (q - p).normalized()
         p, nn = q, qn.normalized()
         pts.append(tuple(p))
         nrm.append(tuple(nn))
@@ -3410,14 +3853,22 @@ def smooth_flow_path(sampler, pts, nrm):
     if len(pts) < 4:
         return pts, nrm
     pts, nrm = pts.copy(), nrm.copy()
+    orig = pts.copy()                                # known to be on the surface
+    reach = 1.5 * float(np.linalg.norm(np.diff(pts, axis=0), axis=1).mean())
     for _ in range(FLOW_SMOOTH_PASSES):
         pts[1:-1] = 0.25 * pts[:-2] + 0.5 * pts[1:-1] + 0.25 * pts[2:]
     for i in range(1, len(pts)):
         res = sampler.nearest(Vector(tuple(pts[i])))
         if res is not None:
-            q, qn, _d = res
-            pts[i] = tuple(q)
-            nrm[i] = tuple(qn.normalized())
+            q, qn, d = res
+            # Smoothing can cut a corner onto another face or, on a thin
+            # sheet, to its back. Only accept a projection that stays close
+            # and keeps facing the same way; otherwise keep the original.
+            if d <= reach and qn.dot(Vector(tuple(nrm[i]))) > 0.0:
+                pts[i] = tuple(q)
+                nrm[i] = tuple(qn.normalized())
+                continue
+        pts[i] = orig[i]
     return pts, nrm
 
 
@@ -3426,39 +3877,110 @@ def _arclength(pts):
     return np.concatenate(([0.0], np.cumsum(seg)))
 
 
+def build_progress_map(m, shape_rng, p, events_arc):
+    """Per-mover distance-vs-progress map (waypoint arclengths).
+
+    The Geometry Nodes playback moves heads by a global speed profile over
+    equally spaced *progress* steps; placing the waypoints at uneven distances
+    gives each droplet its own speed history: slow stretches, brief stalls
+    (stick-slip), and a faster run after each merge (a heavier droplet).
+    """
+    n = FLOW_SEGMENTS
+    stick = min(max(float(getattr(p, "flow_stick", 0.5)), 0.0), 1.0)
+    u = (np.arange(n) + 0.5) / n
+    v = np.exp(0.30 * stick * _smooth_noise(n, 2.5, shape_rng))
+    for _ in range(shape_rng.choice((0, 1, 1, 2))):
+        c, w = shape_rng.uniform(0.15, 0.9), shape_rng.uniform(0.03, 0.07)
+        v *= 1.0 - 0.8 * stick * np.exp(-((u - c) / w) ** 2)
+    for ue, rb, ra in events_arc:
+        t = np.clip((u - ue) / 0.08, 0.0, 1.0)
+        t = t * t * (3.0 - 2.0 * t)
+        v *= 1.0 + 0.5 * (math.sqrt(ra / rb) - 1.0) * t
+    v = np.maximum(v, 0.12)
+    m.vseg = v
+    m.prog = m.total * np.concatenate(([0.0], np.cumsum(v))) / v.sum()
+
+
+def _pick_separated(cand, centers_l, sep, count):
+    """The first `count` candidates (in order) that are at least `sep` from every
+    one already picked. Identical result to testing each candidate against all
+    picks, but each test looks only at the neighbouring cells of a hash grid
+    whose cell size is `sep` (O(candidates), not O(candidates x picks))."""
+    grid, chosen = {}, []
+    inv, sep2 = 1.0 / sep, sep * sep
+    floor = math.floor
+    for i in cand:
+        x, y, z = centers_l[i]
+        kx, ky, kz = floor(x * inv), floor(y * inv), floor(z * inv)
+        clear = True
+        for ix in (kx - 1, kx, kx + 1):
+            for iy in (ky - 1, ky, ky + 1):
+                for iz in (kz - 1, kz, kz + 1):
+                    for qx, qy, qz in grid.get((ix, iy, iz), ()):
+                        dx, dy, dz = x - qx, y - qy, z - qz
+                        if dx * dx + dy * dy + dz * dz < sep2:
+                            clear = False
+                            break
+                    if not clear:
+                        break
+                if not clear:
+                    break
+            if not clear:
+                break
+        if clear:
+            chosen.append(i)
+            grid.setdefault((kx, ky, kz), []).append((x, y, z))
+            if len(chosen) == count:
+                break
+    return chosen
+
+
 def plan_flow(job, records, p, rng):
-    """Choose movers, trace their paths, find merges and assign timing."""
+    """Run iter_plan_flow to the end and return its FlowPlan."""
+    gen = iter_plan_flow(job, records, p, rng)
+    try:
+        while True:
+            next(gen)
+    except StopIteration as stop:
+        return stop.value
+
+
+def iter_plan_flow(job, records, p, rng):
+    """Choose movers, trace their paths, find merges and assign timing.
+
+    A generator (one step per mover) so the modal operator can interleave it
+    with the UI; its return value is the FlowPlan.
+    """
     if p.behaviour_mode != 'FLOWING' or job.sampler is None or not records:
         return FlowPlan([], {}, job.frame_start)
     count = max(0, int(p.flow_count))
+    g = _flow_gravity(p, job.sampler.mw)
     centers = np.array([r.center for r in records], dtype=np.float64)
     radii = np.array([r.radius for r in records], dtype=np.float64)
-    slope = np.array([math.sqrt(max(0.0, 1.0 - r.normal[2] ** 2))
-                      for r in records])
-    cand = [i for i in range(len(records)) if slope[i] >= FLOW_MIN_SLOPE]
+    nrm_arr = np.array([r.normal for r in records], dtype=np.float64)
+    down = g[None, :] - nrm_arr * (nrm_arr @ g)[:, None]
+    slope = np.linalg.norm(down, axis=1)             # steepness along the flow direction
+    cand = np.flatnonzero(slope >= FLOW_MIN_SLOPE).tolist()
     # prefer the larger droplets: rivulets start from beads that have grown
-    big = [i for i in cand
-           if radii[i] >= p.min_radius + 0.25 * (p.max_radius - p.min_radius)]
+    big_r = p.min_radius + 0.25 * (p.max_radius - p.min_radius)
+    big = [i for i in cand if radii[i] >= big_r]
     if len(big) >= count:
         cand = big
     pick = random.Random(int(p.seed) * 104729 + 5)
     pick.shuffle(cand)
     sep = FLOW_SEPARATION * p.max_radius
+    centers_l = centers.tolist()
     chosen = []
     while len(chosen) < count and sep > 0.2 * p.max_radius:
-        chosen = []
-        for i in cand:
-            if all(np.linalg.norm(centers[i] - centers[j]) >= sep
-                   for j in chosen):
-                chosen.append(i)
-                if len(chosen) == count:
-                    break
+        chosen = _pick_separated(cand, centers_l, sep, count)
         sep *= 0.7                                   # relax if too crowded
 
     flow_rng = random.Random(int(p.seed) * 7907 + 3)
     kind_rng = random.Random(int(p.seed) * 6151 + 11)   # trail types only
+    shape_rng = random.Random(int(p.seed) * 3571 + 19)  # speed history, head shape
     thin_ratio = min(max(float(getattr(p, "flow_thin_ratio", 0.35)), 0.0), 1.0)
     width_scale = max(0.05, float(getattr(p, "flow_width", 1.0)))
+    meander = max(0.0, float(getattr(p, "flow_meander", 1.0)))
     window = min(FLOW_START_WINDOW,
                  max(1.0, 0.5 * (job.frame_end - job.frame_start)))
     timed = []
@@ -3471,44 +3993,56 @@ def plan_flow(job, records, p, rng):
     alive = np.ones(len(records), dtype=bool)
     alive[chosen] = False                            # movers are never absorbed
     movers, absorbed, end = [], {}, job.frame_start
+    rmax = float(radii.max())
     for start, dur, i in timed:
+        yield
         rec = records[i]
         length = (p.flow_length * job.height_ref * flow_rng.uniform(0.6, 1.2))
         thin = kind_rng.random() < thin_ratio
         if thin:
-            kind, wander = "thin", THIN_WANDER
+            kind, wander, restore = "thin", THIN_WANDER, 0.45
             width, wobble = kind_rng.uniform(*THIN_WIDTH), THIN_WOBBLE
             length *= kind_rng.uniform(*THIN_LENGTH)
         else:
-            kind, wander = "wide", kind_rng.uniform(*WIDE_WANDER)
+            kind, wander, restore = "wide", kind_rng.uniform(*WIDE_WANDER), 0.2
             width, wobble = kind_rng.uniform(*WIDE_WIDTH), WIDE_WOBBLE
         pts, nrm = trace_flow_path(job.sampler, rec.center, rec.normal,
-                                   rec.radius, length, flow_rng, wander)
+                                   rec.radius, length, flow_rng,
+                                   wander * meander, g, restore)
         if len(pts) < 3:
             continue
         pts, nrm = smooth_flow_path(job.sampler, pts, nrm)
         r_cur = rec.radius
         events = []                                  # (point index, j, r_before, r_after)
-        cut = len(pts)
+        cut_at = len(pts)
+        # Only droplets near this path can be met: one box test over all
+        # droplets per mover, then the per-point distances run on that few.
+        r_bound = (rec.radius ** 3 + FLOW_MAX_MERGES * rmax ** 3) ** (1.0 / 3.0)
+        reach = r_bound + 0.9 * rmax
+        lo, hi = pts.min(axis=0) - reach, pts.max(axis=0) + reach
+        near = np.flatnonzero(alive & (centers >= lo).all(axis=1)
+                              & (centers <= hi).all(axis=1))
+        c_near, r_near = centers[near], radii[near]
         for k in range(1, len(pts)):
             while True:
-                if not alive.any():
+                if not near.size or not alive[near].any():
                     break
-                d = np.linalg.norm(centers - pts[k], axis=1)
-                hit = alive & (d < r_cur + 0.9 * radii)
+                d = np.linalg.norm(c_near - pts[k], axis=1)
+                hit = alive[near] & (d < r_cur + 0.9 * r_near)
                 if not hit.any():
                     break
                 if len(events) == FLOW_MAX_MERGES:
-                    cut = k + 1
+                    cut_at = k + 1
                     break
-                j = int(np.argmin(np.where(hit, d - radii, np.inf)))
+                jj = int(np.argmin(np.where(hit, d - r_near, np.inf)))
+                j = int(near[jj])
                 r_after = (r_cur ** 3 + radii[j] ** 3) ** (1.0 / 3.0)
                 events.append((k, j, r_cur, r_after))
                 alive[j] = False
                 r_cur = r_after
-            if cut != len(pts):
+            if cut_at != len(pts):
                 break
-        pts, nrm = pts[:cut], nrm[:cut]
+        pts, nrm = pts[:cut_at], nrm[:cut_at]
         s = _arclength(pts)
         if s[-1] <= 1e-9:
             continue
@@ -3516,17 +4050,23 @@ def plan_flow(job, records, p, rng):
         m.rec, m.pts, m.nrm, m.s, m.total = i, pts, nrm, s, float(s[-1])
         m.start, m.dur, m.r0 = start, dur, rec.radius
         m.kind, m.width, m.wobble = kind, width * width_scale, wobble
-        m.events = []
+        m.stretch = 1.0 + (0.35 if thin else 0.15) * shape_rng.random()
+        kept = [(k, j, rb, ra) for k, j, rb, ra in events if k < cut_at]
         for k, j, rb, ra in events:
-            if k >= cut:
+            if k >= cut_at:
                 alive[j] = True                      # never reached: stays put
-                continue
+        build_progress_map(m, shape_rng, p,
+                           [(s[k] / m.total, rb, ra) for k, j, rb, ra in kept])
+        pgrid = np.linspace(0.0, 1.0, len(m.prog))
+        m.events = []
+        for k, j, rb, ra in kept:
             u = s[k] / m.total
-            frame = start + dur * flow_t_of_u(u)
+            pr = float(np.interp(s[k], m.prog, pgrid))
+            frame = start + dur * flow_t_of_u(pr)
             f_mid = frame + FLOW_EVENT_FRAMES * 0.5
             u_t = flow_u_of_t((f_mid - start) / dur)
-            target = np.array([np.interp(u_t * m.total, s, pts[:, a])
-                               for a in range(3)])
+            s_at = float(np.interp(u_t, pgrid, m.prog))
+            target = np.array([np.interp(s_at, s, pts[:, a]) for a in range(3)])
             m.events.append((u, frame, j, rb, ra))
             absorbed[j] = (frame, target)
         movers.append(m)
@@ -3551,17 +4091,74 @@ def _ribbon_topology(rings, m=None):
     return topo
 
 
+def _smooth_noise(n, scale, rng):
+    """Unit-variance correlated noise of length n (white noise low-passed over
+    about `scale` samples). Deterministic for a given rng state."""
+    if n <= 0:
+        return np.zeros(0)
+    k = max(1, int(round(scale * 2.5)))
+    w = np.exp(-0.5 * (np.arange(-k, k + 1) / max(scale, 1e-6)) ** 2)
+    raw = np.array([rng.gauss(0.0, 1.0) for _ in range(n + 2 * k)])
+    out = np.convolve(raw, w / w.sum(), mode='valid')[:n]
+    sd = float(out.std())
+    return out / sd if sd > 1e-9 else out
+
+
+def _smooth_noise2d(rows, cols, srow, scol, rng):
+    """Unit-variance 2D correlated noise (rows x cols), for organic breakup."""
+    kr, kc = max(1, int(round(srow * 2.5))), max(1, int(round(scol * 2.5)))
+    raw = np.array([[rng.gauss(0.0, 1.0) for _ in range(cols + 2 * kc)]
+                    for _ in range(rows + 2 * kr)])
+    wr = np.exp(-0.5 * (np.arange(-kr, kr + 1) / max(srow, 1e-6)) ** 2)
+    wc = np.exp(-0.5 * (np.arange(-kc, kc + 1) / max(scol, 1e-6)) ** 2)
+    tmp = np.apply_along_axis(lambda a: np.convolve(a, wr / wr.sum(), 'valid'),
+                              0, raw)
+    out = np.apply_along_axis(lambda a: np.convolve(a, wc / wc.sum(), 'valid'),
+                              1, tmp)
+    sd = float(out.std())
+    return out / sd if sd > 1e-9 else out
+
+
+def _project_points(sampler, pts, nrm_hint):
+    """Snap points onto the evaluated surface so nothing floats on curves.
+
+    Returns (points, normals); each normal is the surface normal blended with
+    the hint so the lift direction stays smooth across faces.
+    """
+    out = np.array(pts, dtype=np.float64)
+    nout = np.array(nrm_hint, dtype=np.float64)
+    for i in range(len(out)):
+        res = sampler.nearest(Vector((float(out[i, 0]), float(out[i, 1]),
+                                      float(out[i, 2]))))
+        if res is None:
+            continue
+        q, qn, _d = res
+        qn_a = np.array((qn.x, qn.y, qn.z))
+        if float(qn_a @ nout[i]) <= 0.0:             # nearest face points away: other side
+            continue
+        out[i] = (q.x, q.y, q.z)
+        v = 0.5 * qn_a + 0.5 * nout[i]
+        ln = float(np.linalg.norm(v))
+        if ln > 1e-9:
+            nout[i] = v / ln
+    return out, nout
+
+
 class Rivulet:
     """Geometry of one trail plus the frame data its beads are placed from."""
-    __slots__ = ("co", "topo", "reveal", "pts", "half", "nrm", "side", "tan",
-                 "u")
+    __slots__ = ("co", "topo", "reveal", "pts", "half", "half_l", "half_r",
+                 "nrm", "side", "tan", "u", "prog", "slow")
 
 
-def build_rivulet(mover, rng, p=None):
-    """Rounded, tapering, irregular streak along a mover's path.
+def build_rivulet(mover, rng, p=None, sampler=None):
+    """Irregular, glossy water trail along a mover's path.
 
-    Width, wobble and blobs follow the mover's trail type (thin thread or
-    wide run). Returns a Rivulet; `reveal` is the frame per vertex.
+    Width varies at several scales and independently on each side (so the
+    edges are not mirror images), the centre line drifts a little, slow
+    stretches are wider (water pools where the droplet hesitated), each merge
+    leaves a bulge and a lasting widening, periodic swellings pool along the
+    run, and every vertex is snapped onto the surface so the trail stays
+    attached on curves.
     """
     r0, total = mover.r0, mover.total
     spacing = FLOW_RING_SPACING * r0
@@ -3570,80 +4167,131 @@ def build_rivulet(mover, rng, p=None):
     pts = np.stack([np.interp(s, mover.s, mover.pts[:, a]) for a in range(3)], 1)
     nrm = np.stack([np.interp(s, mover.s, mover.nrm[:, a]) for a in range(3)], 1)
     nrm /= np.linalg.norm(nrm, axis=1)[:, None]
+    if sampler is not None:
+        pts, nrm = _project_points(sampler, pts, nrm)
     tan = np.gradient(pts, axis=0)
     tan -= nrm * np.einsum("ij,ij->i", tan, nrm)[:, None]
     tan /= np.maximum(np.linalg.norm(tan, axis=1), 1e-12)[:, None]
     side = np.cross(nrm, tan)
 
     u = s / total
-    # width: thin where it started, thicker toward the head and after merges
+    pgrid = np.linspace(0.0, 1.0, len(mover.prog))
+    prog = np.interp(s, mover.prog, pgrid)
+    vseg = mover.vseg
+    vr = vseg[np.minimum((prog * len(vseg)).astype(int), len(vseg) - 1)] \
+        / float(vseg.mean())
+    slow = np.clip(vr ** -0.5, 0.75, 1.45)           # slower => wider
+
     taper = FLOW_TAPER_START + (1.0 - FLOW_TAPER_START) * u ** 0.6
     grow = np.ones(rings)
     for ue, _f, _j, rb, ra in mover.events:
         grow *= np.interp(u, [ue, min(1.0, ue + 1.5 * r0 / total + 1e-9)],
                           [1.0, ra / rb])
     wobble = mover.wobble
-    ph = [rng.uniform(0, 2 * math.pi) for _ in range(2)]
-    lam = [total * rng.uniform(0.18, 0.3), total * rng.uniform(0.07, 0.12)]
-    wob = (1.0 + 0.16 * wobble * np.sin(2 * math.pi * s / lam[0] + ph[0])
-           + 0.10 * wobble * np.sin(2 * math.pi * s / lam[1] + ph[1]))
+    wob = (1.0 + 0.16 * wobble * _smooth_noise(rings, 16, rng)
+           + 0.10 * wobble * _smooth_noise(rings, 4, rng))
     for _ in range(3 if mover.kind == "wide" else 1):   # thicker blobs
         c, w = rng.uniform(0.2, 0.9), rng.uniform(0.04, 0.09)
         wob += rng.uniform(0.25, 0.45) * 0.6 * wobble * np.exp(-((u - c) / w) ** 2)
-    half = FLOW_HALF_WIDTH * mover.width * r0 * taper * grow * wob
+    # Pooling swellings: real rivulets bulge at intervals instead of staying
+    # a uniform strip. Cubing the sine makes them sparse; the envelope noise
+    # fades them in and out along the run. Beads gather at these swellings
+    # because build_trail_beads weights placement by how fast the width changes.
+    lam = rng.uniform(5.0, 9.0) * r0
+    pulse = 0.5 + 0.5 * np.sin(2.0 * np.pi * s / lam + rng.uniform(0.0, 6.283))
+    env = np.clip(0.5 + 0.5 * _smooth_noise(rings, 20, rng), 0.0, 1.0)
+    wob += (0.35 if mover.kind == "thin" else 0.15) * pulse ** 3 * env
+    for ue, _f, _j, rb, ra in mover.events:             # bulge where a merge happened
+        wob += min(0.5, (ra - rb) / rb) * np.exp(-((u - ue) / 0.035) ** 2)
+    wob = np.maximum(wob, 0.35)
+    half = FLOW_HALF_WIDTH * mover.width * r0 * taper * grow * slow * wob
+    tip = np.clip(u / FLOW_TIP_LEN, 0.0, 1.0)         # taper the blunt start
+    tip = tip * tip * (3.0 - 2.0 * tip)
+    tipf = FLOW_TIP_MIN + (1.0 - FLOW_TIP_MIN) * tip
+    half = half * tipf
+    floor = (FLOW_MIN_HALF_WIDTH * p.min_radius * (0.5 + 0.5 * tip)
+             if p is not None else 0.0)
     if p is not None:
-        half = np.maximum(half, FLOW_MIN_HALF_WIDTH * p.min_radius)
-    height = FLOW_HEIGHT * half
+        half = np.maximum(half, floor)
+    half_l = np.maximum(half * np.clip(
+        1.0 + 0.10 * wobble * _smooth_noise(rings, 5, rng), 0.7, 1.35), floor)
+    half_r = np.maximum(half * np.clip(
+        1.0 + 0.10 * wobble * _smooth_noise(rings, 5, rng), 0.7, 1.35), floor)
+    centre = 0.10 * wobble * _smooth_noise(rings, 8, rng) * half
+    height = FLOW_HEIGHT * 0.5 * (half_l + half_r)
 
     m = FLOW_PROFILE_VERTS
     th = math.pi - math.pi * np.arange(m) / (m - 1)   # one side to the other
-    x = half[:, None] * np.cos(th)[None, :]
-    z = height[:, None] * np.sin(th)[None, :] - 0.2 * height[:, None]
-    co = (pts[:, None, :] + x[:, :, None] * side[:, None, :]
-          + z[:, :, None] * nrm[:, None, :]).reshape(-1, 3)
-    reveal = np.array([mover.start + mover.dur * flow_t_of_u(v) for v in u])
+    c_ = np.cos(th)[None, :]
+    x = (np.where(c_ >= 0.0, half_r[:, None], half_l[:, None]) * c_
+         + centre[:, None])
+    z = (height[:, None] * np.abs(np.sin(th))[None, :] ** FLOW_PROFILE_POWER
+         - 0.2 * height[:, None])
+    ground = pts[:, None, :] + x[:, :, None] * side[:, None, :]
+    nrm_all = np.repeat(nrm[:, None, :], m, axis=1)
+    if sampler is not None:
+        gflat, nflat = _project_points(sampler, ground.reshape(-1, 3),
+                                       nrm_all.reshape(-1, 3))
+        ground, nrm_all = gflat.reshape(rings, m, 3), nflat.reshape(rings, m, 3)
+    co = (ground + z[:, :, None] * nrm_all).reshape(-1, 3)
+    reveal = np.array([mover.start + mover.dur * flow_t_of_u(v) for v in prog])
     rv = Rivulet()
     rv.co, rv.topo, rv.reveal = co, _ribbon_topology(rings), reveal
     rv.pts, rv.half, rv.nrm, rv.side, rv.tan, rv.u = pts, half, nrm, side, tan, u
+    rv.half_l, rv.half_r, rv.prog, rv.slow = half_l, half_r, prog, slow
     return rv
 
 
-def build_trail_film(mover, rv, p, rng):
+def build_trail_film(mover, rv, p, rng, sampler=None):
     """Soft wet strip under a trail. Returns (coords, topology, mask, reveal).
 
-    `mask` is 1 along the centre line and 0 at the strip's edges, faded in
-    over the first part of the run; the film material reads it as relief.
-    The strip is flat across its width and lifted a hair off the surface;
-    its edges are fully transparent, so the small gap on tight curves never
-    shows.
+    `mask` is 1 along the centre and falls to 0 at the strip's edges through a
+    smooth profile, broken up by correlated 2D noise so the wet area has an
+    organic, patchy edge instead of a clean gradient. Each side has its own
+    irregular width, and every vertex is snapped onto the surface (then lifted
+    a hair) so the film never floats on curves.
     """
     m = FILM_PROFILE_VERTS
     rings = len(rv.pts)
     scale = max(0.1, float(getattr(p, "film_width", 1.0)))
-    total = mover.total
-    ph = rng.uniform(0, 2 * math.pi)
-    lam = total * rng.uniform(0.15, 0.3)
-    irregular = 1.0 + 0.22 * np.sin(2 * math.pi * (rv.u * total) / lam + ph)
-    hf = np.maximum(rv.half * FILM_WIDTH_MUL * scale * irregular,
-                    rv.half * FILM_MIN_OVER_TRAIL)
+    nl = _smooth_noise(rings, 9, rng)
+    nr = _smooth_noise(rings, 9, rng)
+    hf_l = np.maximum(rv.half_l * FILM_WIDTH_MUL * scale * (1.0 + 0.28 * nl),
+                      rv.half_l * FILM_MIN_OVER_TRAIL)
+    hf_r = np.maximum(rv.half_r * FILM_WIDTH_MUL * scale * (1.0 + 0.28 * nr),
+                      rv.half_r * FILM_MIN_OVER_TRAIL)
     xs = np.linspace(-1.0, 1.0, m)
+    lateral = np.where(xs[None, :] >= 0.0, xs[None, :] * hf_r[:, None],
+                       xs[None, :] * hf_l[:, None])
+    ground = rv.pts[:, None, :] + lateral[:, :, None] * rv.side[:, None, :]
+    nrm_all = np.repeat(rv.nrm[:, None, :], m, axis=1)
+    if sampler is not None:
+        gflat, nflat = _project_points(sampler, ground.reshape(-1, 3),
+                                       nrm_all.reshape(-1, 3))
+        ground, nrm_all = gflat.reshape(rings, m, 3), nflat.reshape(rings, m, 3)
     lift = FILM_OFFSET_FRACTION * mover.r0
-    co = (rv.pts[:, None, :]
-          + (hf[:, None] * xs[None, :])[:, :, None] * rv.side[:, None, :]
-          + lift * rv.nrm[:, None, :]).reshape(-1, 3)
-    prof = np.cos(0.5 * math.pi * np.abs(xs)) ** 2
+    co = (ground + lift * nrm_all).reshape(-1, 3)
+
+    edge = 1.0 - np.abs(xs)
+    prof = edge * edge * (3.0 - 2.0 * edge)              # smoothstep falloff
     t = np.clip(rv.u / FILM_FADE_IN, 0.0, 1.0)
     fade = 0.3 + 0.7 * t * t * (3.0 - 2.0 * t)
-    mask = (fade[:, None] * prof[None, :]).reshape(-1)
+    breakup = _smooth_noise2d(rings, m, 6.0, 2.0, rng)
+    mask = fade[:, None] * prof[None, :] * np.clip(0.80 + 0.22 * breakup,
+                                                   0.35, 1.1)
+    mask = np.clip(mask, 0.0, 1.0).reshape(-1)
     reveal = np.repeat(rv.reveal, m)
     return co, _ribbon_topology(rings, m), mask, reveal
 
 
-def build_trail_beads(mover, rv, p, rng):
+def build_trail_beads(mover, rv, p, rng, sampler=None):
     """Small flat-capped beads left along a trail's edges.
 
-    Each bead appears a few frames after the head passes it. Returns a list
-    of (coords, topology, reveal frame per vertex).
+    Beads gather where the trail changes width fast or where the droplet
+    slowed (that is where real trails shed water), overlap the trail edge so
+    they read as attached to it, scale with the local trail width, and big
+    ones may have tiny satellites. Each appears a few frames after the head
+    passes. Returns a list of (coords, topology, reveal frame per vertex).
     """
     if p is None or not getattr(p, "flow_beads", True):
         return []
@@ -3655,19 +4303,30 @@ def build_trail_beads(mover, rv, p, rng):
         return []
     scale = 0.55 + 0.45 * min(1.0, mover.width)       # thin trails: finer beads
     rings = len(rv.pts)
+    rel = np.abs(np.gradient(rv.half)) / np.maximum(rv.half, 1e-9)
+    rel = rel / max(float(rel.max()), 1e-9)
+    slowz = np.clip(rv.slow - 1.0, 0.0, None)
+    slowz = slowz / max(float(slowz.max()), 1e-9)
+    w = 0.25 + 1.5 * rel + 1.0 * slowz
+    w[:max(1, int(0.04 * rings))] = 0.0               # not on the very start
+    cum = np.cumsum(w)
+    mean_half = max(float(rv.half.mean()), 1e-9)
+    ring_len = max(total / rings, 1e-9)
     out = []
-    for _ in range(n):
-        u = rng.uniform(0.04, 1.0)
-        i = min(rings - 1, int(u * (rings - 1)))
-        r = r0 * rng.uniform(*FLOW_BEAD_SIZE) * scale
-        if rng.random() < FLOW_BEAD_BIG_CHANCE:
-            r *= rng.uniform(1.0, 1.6)
-        r = max(r, 0.25 * p.min_radius)
-        sign = 1.0 if rng.random() < 0.5 else -1.0
-        off = rv.half[i] + r * rng.uniform(0.0, 0.9)  # hugging the trail edge
+
+    def make(i, sign, r, off, delay):
         pos = rv.pts[i] + rv.side[i] * (sign * off)
         n_i = rv.nrm[i]
-        t_i = rv.tan[i]
+        if sampler is not None:
+            res = sampler.nearest(Vector((float(pos[0]), float(pos[1]),
+                                          float(pos[2]))))
+            if res is not None:
+                q, qn, _d = res
+                pos = np.array((q.x, q.y, q.z))
+                n_i = 0.5 * np.array((qn.x, qn.y, qn.z)) + 0.5 * n_i
+                n_i = n_i / max(float(np.linalg.norm(n_i)), 1e-9)
+        t_i = rv.tan[i] - n_i * float(rv.tan[i] @ n_i)
+        t_i = t_i / max(float(np.linalg.norm(t_i)), 1e-9)
         b_i = np.cross(n_i, t_i)
         view = _PropsView(p, segments=MICRO_SEGMENTS, embed=FLOW_BEAD_EMBED,
                           height=rng.uniform(*FLOW_BEAD_HEIGHT),
@@ -3675,17 +4334,81 @@ def build_trail_beads(mover, rv, p, rng):
         co, topo = build_stagnant_droplet(
             None, pos, t_i, b_i, Vector((float(n_i[0]), float(n_i[1]),
                                          float(n_i[2]))), r, view, rng)
-        frame = (mover.start + mover.dur * flow_t_of_u(rv.u[i])
-                 + rng.uniform(*FLOW_BEAD_DELAY))
+        frame = (mover.start + mover.dur * flow_t_of_u(rv.prog[i]) + delay)
         out.append((co, topo, np.full(len(co), frame)))
+
+    for _ in range(n):
+        if len(out) >= FLOW_BEAD_MAX + 24:
+            break
+        i = min(int(np.searchsorted(cum, rng.random() * cum[-1])), rings - 1)
+        sign = 1.0 if rng.random() < 0.5 else -1.0
+        half_side = float(rv.half_r[i] if sign > 0 else rv.half_l[i])
+        r = (r0 * rng.uniform(*FLOW_BEAD_SIZE) * scale
+             * (0.65 + 0.7 * float(rv.half[i]) / mean_half))
+        if rng.random() < FLOW_BEAD_BIG_CHANCE:
+            r *= rng.uniform(1.0, 1.6)
+        r = max(r, 0.25 * p.min_radius)
+        off = half_side * rng.uniform(0.85, 1.15) + r * rng.uniform(0.0, 0.45)
+        delay = rng.uniform(*FLOW_BEAD_DELAY)
+        make(i, sign, r, off, delay)
+        if r > 0.18 * r0 and rng.random() < 0.4:      # tiny satellites
+            for _k in range(rng.choice((1, 2))):
+                di = int(round(rng.uniform(-1.0, 1.0) * 2.0 * r / ring_len))
+                j = min(max(i + di, 0), rings - 1)
+                rs = max(r * rng.uniform(0.25, 0.45), 0.15 * p.min_radius)
+                side_half = float(rv.half_r[j] if sign > 0 else rv.half_l[j])
+                make(j, sign, rs, side_half + r * rng.uniform(0.7, 1.5),
+                     delay + rng.uniform(1.0, 4.0))
     return out
 
 
+def _stretch_head(co, centre, m):
+    """Shape a moving droplet into an asymmetric teardrop along its travel axis.
+
+    Keeps the leading front (+t) plump and rounded while drawing the trailing
+    rear (-t) back into the rivulet and narrowing it gently so it blends with
+    the trail rather than looking like a symmetric stretched oval.
+    """
+    if m.stretch <= 1.001 or len(m.pts) < 2:
+        return co
+    t = m.pts[min(2, len(m.pts) - 1)] - m.pts[0]
+    ln = float(np.linalg.norm(t))
+    if ln < 1e-9:
+        return co
+    t = t / ln
+    c = np.asarray(centre, dtype=np.float64)
+    v = np.asarray(co, dtype=np.float64) - c
+    along = v @ t
+    perp = v - np.outer(along, t)
+    s_ext = m.stretch - 1.0
+    # Trailing side stretches further back and tapers slightly inward.
+    rear = np.minimum(along, 0.0)
+    front = np.maximum(along, 0.0)
+    new_along = front * (1.0 + 0.35 * s_ext) + rear * (1.0 + 1.45 * s_ext)
+    taper = np.where(along < 0.0,
+                     1.0 - 0.22 * np.minimum(1.0, (-along / max(m.r0, 1e-6))),
+                     1.0 + 0.06 * np.minimum(1.0, (along / max(m.r0, 1e-6))))
+    return (c + perp * taper[:, None] + np.outer(new_along, t)).astype(np.float32)
+
+
 def build_flow_buffers(bm, job, rng):
-    """Split `bm` into (static buffer, flow buffer, vertex attributes).
+    """Run iter_build_flow_buffers to the end and return its result."""
+    gen = iter_build_flow_buffers(bm, job, rng)
+    try:
+        while True:
+            next(gen)
+    except StopIteration as stop:
+        return stop.value
+
+
+def iter_build_flow_buffers(bm, job, rng):
+    """Split `bm` into (static buffer, flow buffer, vertex attributes, ribbons).
 
     Moving and absorbed droplets keep their stagnant geometry; they just move
-    into the flow buffer, together with one rivulet per mover.
+    into the flow buffer, together with one rivulet per mover. A generator
+    (a step every couple of thousand droplets and per rivulet / film) so the
+    modal operator can interleave it with the UI; the result is its return
+    value.
     """
     plan, records = job.plan, job.records
     co_all = (np.concatenate(bm._chunks, axis=0) if bm._chunks
@@ -3696,25 +4419,43 @@ def build_flow_buffers(bm, job, rng):
 
     static, flow = MeshBuffer(), MeshBuffer()
     new_base = {}
+    head_of = {records[m.rec].first: m for m in plan.movers}
+    rec_by_first = {r.first: r for r in records}
+    static_recs = []
+    copied = 0
     for topo, bases, lays in bm._groups.values():
         for base, lay in zip(bases, lays):
             sl = co_all[base:base + topo.nverts]
+            if base in head_of:                       # moving heads: teardrop shape
+                hm = head_of[base]
+                sl = _stretch_head(sl, records[hm.rec].center, hm)
             if base in move_bases:
                 new_base[base] = (flow.append(sl, topo, lay), topo.nverts)
             else:
-                static.append(sl, topo, lay)
+                s_base = static.append(sl, topo, lay)
+                orig = rec_by_first.get(base)
+                if orig is not None:
+                    static_recs.append(DropletRecord(
+                        orig.center, s_base, orig.count,
+                        radius=orig.radius, normal=orig.normal))
+            copied += 1
+            if copied % 2000 == 0:
+                yield
+    job.static_records = static_recs
 
     ribbons, beads = [], []
     for m in plan.movers:
-        rv = build_rivulet(m, rng, job.props)
+        rv = build_rivulet(m, rng, job.props, job.sampler)
         ribbons.append(rv)
-        beads.extend(build_trail_beads(m, rv, job.props, rng))
+        beads.extend(build_trail_beads(m, rv, job.props, rng, job.sampler))
+        yield
     films = []
     props = job.props
     if (props is not None and getattr(props, "film_enable", True)
             and getattr(props, "add_material", True)):
         for m, rv in zip(plan.movers, ribbons):
-            films.append(build_trail_film(m, rv, props, rng))
+            films.append(build_trail_film(m, rv, props, rng, job.sampler))
+            yield
     n_head = flow.vert_count
     for rv in ribbons:
         flow.append(rv.co, rv.topo, LAYER_TRAIL)
@@ -3741,10 +4482,15 @@ def build_flow_buffers(bm, job, rng):
         attrs["flow_start"][sl] = m.start
         attrs["flow_dur"][sl] = m.dur
         attrs["flow_c"][sl] = rec.center
-        wp = np.stack([np.interp(np.linspace(0, m.total, FLOW_SEGMENTS + 1),
-                                 m.s, m.pts[:, a]) for a in range(3)], 1)
+        wp = np.stack([np.interp(m.prog, m.s, m.pts[:, a])
+                       for a in range(3)], 1)
         for k in range(FLOW_SEGMENTS):
             attrs[f"flow_d{k}"][sl] = wp[k + 1] - wp[k]
+        if len(wp) >= 2:
+            tan0 = wp[1] - wp[0]
+            tlen = float(np.linalg.norm(tan0))
+            if tlen > 1e-9:
+                attrs["flow_tan"][sl] = tan0 / tlen
         for e, (_u, frame, _j, rb, ra) in enumerate(m.events):
             key = "flow_ef0" if e < 3 else "flow_ef1"
             ds = "flow_ds0" if e < 3 else "flow_ds1"
@@ -3788,7 +4534,7 @@ def ensure_flow_group():
     # older version is left alone (old objects keep working) and a fresh
     # one is made, instead of silently playing new data with old maths.
     key = (f"{FLOW_SEGMENTS}:{FLOW_ACCEL}:{FLOW_DECEL}:{FLOW_EVENT_FRAMES}:"
-           f"{ANIM_MIN_SCALE}")
+           f"{ANIM_MIN_SCALE}:bulge:dyn_stretch")
     for existing in bpy.data.node_groups:
         if existing.get("_droplet_flow_gn") == key:
             return existing
@@ -3883,7 +4629,12 @@ def ensure_flow_group():
             links.new(named(ef, 'FLOAT_VECTOR'), efs.inputs[0])
             links.new(named(ds, 'FLOAT_VECTOR'), dss.inputs[0])
             for axis in ('X', 'Y', 'Z'):
-                term = math_('MULTIPLY', out(dss, axis), ramp(out(efs, axis)))
+                r_ = ramp(out(efs, axis))
+                # slight overshoot: the droplet swells as it takes in water,
+                # then settles to its new size
+                bulge = math_('MULTIPLY',
+                              math_('SINE', math_('MULTIPLY', r_, math.pi)), 0.12)
+                term = math_('MULTIPLY', out(dss, axis), math_('ADD', r_, bulge))
                 grow = term if grow is None else math_('ADD', grow, term)
         scale = math_('ADD', grow, 1.0)
 
@@ -3894,6 +4645,20 @@ def ensure_flow_group():
         slide = vscale(named("flow_absdir", 'FLOAT_VECTOR'), a_t)
 
         rel = vscale(vec('SUBTRACT', position, c), scale)
+        # Dynamic velocity-linked teardrop stretch + gentle surface-tension
+        # pulse while moving (flow_tan is zero on trails, beads and films).
+        tan = named("flow_tan", 'FLOAT_VECTOR')
+        motion_env = math_('SINE', math_('MULTIPLY', t, math.pi))
+        wobble = math_('MULTIPLY',
+                       math_('SINE', math_('ADD', math_('MULTIPLY', frame, 0.42), start)),
+                       0.08)
+        dyn_k = math_('MULTIPLY', motion_env, math_('ADD', 0.28, wobble))
+        dot_n = nodes.new('ShaderNodeVectorMath')
+        dot_n.operation = 'DOT_PRODUCT'
+        links.new(rel, dot_n.inputs[0])
+        links.new(tan, dot_n.inputs[1])
+        along = out(dot_n, 'Value')
+        rel = vec('ADD', rel, vscale(tan, math_('MULTIPLY', along, dyn_k)))
         new_pos = vec('ADD', vec('ADD', vec('ADD', rel, c), disp), slide)
 
         setp = nodes.new('GeometryNodeSetPosition')
@@ -4118,6 +4883,7 @@ def write_animation_attributes(me, attrs):
 
 def build_formation_node_group(style):
     ng = bpy.data.node_groups.new("Droplet_Formation", 'GeometryNodeTree')
+    ng["_droplet_formation_gn"] = True
     try:
         _group_socket(ng, "Geometry", 'INPUT', 'NodeSocketGeometry')
         _group_socket(ng, "Geometry", 'OUTPUT', 'NodeSocketGeometry')
@@ -4275,6 +5041,28 @@ def _discard(obj, me, ng, op=None):
     return failures
 
 
+def _material_slots_of(obj):
+    """The target's material slots as (material name or None, link), in order.
+    Taken before and after generation: generation writes only to the meshes it
+    creates, so this must never change."""
+    if obj is None:
+        return None
+    return [(s.material.name if s.material else None, s.link)
+            for s in obj.material_slots]
+
+
+def _warn_if_target_changed(op, obj, before):
+    if obj is None or before is None:
+        return
+    now = _material_slots_of(obj)
+    if now != before:
+        msg = (f"'{obj.name}' material slots changed during generation "
+               f"({before} -> {now}). The add-on never writes to the target, "
+               f"so something else did; check Edit > Undo History.")
+        _log.error(msg)
+        op.report({'ERROR'}, msg)
+
+
 def _tag_droplets_object(obj, src_obj):
     obj["is_droplets_object"] = True
     if src_obj is not None:
@@ -4294,7 +5082,8 @@ def _select_result_keep_source_active(context, obj, src_obj):
 # ----------------------------------------------------------------------------
 # Operators (Modal with Progress + ESC Cancel, plus Synchronous Execute)
 # ----------------------------------------------------------------------------
-def _finish_layers(context, op, p, bm, src_obj, stats, micro, flow=None):
+def _finish_layers(context, op, p, bm, src_obj, stats, micro, flow=None,
+                   prebuilt=None):
     """Create the Droplets object (if anything was placed) and Moisture shell.
 
     With a flow plan, the moving droplets and their rivulets go to a second
@@ -4306,13 +5095,14 @@ def _finish_layers(context, op, p, bm, src_obj, stats, micro, flow=None):
     """
     micro_placed = micro.stats.placed if micro is not None else 0
     me = obj = mat = fme = fobj = None
+    slots_before = _material_slots_of(src_obj)
     split = flow is not None and flow.plan is not None and bool(flow.plan.movers)
     if stats.placed + micro_placed > 0:
         static = fbuf = None
         try:
             source, attrs = bm, None
             if split:
-                static, fbuf, attrs, _ribbons = build_flow_buffers(
+                static, fbuf, attrs, _ribbons = prebuilt or build_flow_buffers(
                     bm, flow, random.Random(int(p.seed) * 104729 + 13))
                 source = static
             me = bpy.data.meshes.new("Droplets")
@@ -4361,7 +5151,17 @@ def _finish_layers(context, op, p, bm, src_obj, stats, micro, flow=None):
             except Exception as exc:
                 _log.warning("Moisture shell failed: %s", exc)
                 op.report({'WARNING'}, f"Moisture shell failed: {exc}")
+    _warn_if_target_changed(op, src_obj, slots_before)
     return obj, shell, mat, fobj
+
+
+def _sync_spacing(op, p):
+    """Raise a stored Spacing below the model's floor (older scenes could hold
+    one, e.g. 0) so the predicted count and the placement use the same value."""
+    if p.spacing < MIN_SPACING_EFFECTIVE:
+        p.spacing = MIN_SPACING_EFFECTIVE
+        op.report({'INFO'}, f"Spacing raised to {MIN_SPACING_EFFECTIVE:g}, the "
+                            f"lowest value the density model plans for")
 
 
 def _flow_job_for(context, p, sampler, src_obj, main_count):
@@ -4385,6 +5185,11 @@ def _flow_report(op, flow, scene):
                                f", after the scene end ({scene.frame_end})")
 
 
+def _record_micro_diag(p, micro):
+    p.diag_micro_target_count = micro.stats.requested if micro is not None else 0
+    p.diag_micro_placed_count = micro.stats.placed if micro is not None else 0
+
+
 def _micro_report(op, micro):
     if micro is None:
         return
@@ -4399,9 +5204,15 @@ def _micro_report(op, micro):
         why = {STOP_STALLED: "no free room left",
                STOP_ATTEMPTS: "attempt limit reached"}.get(
                    st.stop, "the surface stopped providing samples")
+        pct = 100.0 * st.placed / max(st.requested, 1)
         op.report({'WARNING'},
                   f"Microdroplets: placed {st.placed} of {st.requested} "
-                  f"({why}). Lower Micro Density or Size Variation.")
+                  f"({pct:.0f}%, {why}). Lower Micro Density or Size "
+                  f"Variation.")
+    if micro.conformed:
+        op.report({'INFO'},
+                  f"Microdroplets: {micro.conformed} sat on tight curvature "
+                  f"and were conformed to the surface")
 
 
 def _make_haze(context, op, p, src_obj):
@@ -4433,7 +5244,9 @@ def _layer_summary(stats, micro, shell, flow=None, haze=None):
         merges = sum(len(m.events) for m in flow.plan.movers)
         parts.append(f"{len(flow.plan.movers)} flowing ({merges} merges)")
     if micro is not None:
-        parts.append(f"{micro.stats.placed} microdroplets")
+        ms = micro.stats
+        parts.append(f"{ms.placed} microdroplets" if ms.placed >= ms.requested
+                     else f"{ms.placed} of {ms.requested} microdroplets")
     if shell is not None:
         parts.append("a moisture shell")
     if haze is not None:
@@ -4460,6 +5273,8 @@ class DROPLETS_OT_generate(bpy.types.Operator):
     _flow = None
     _src_obj = None
     _finished = False
+    _buf_gen = None          # flow buffers being built, a slice per timer tick
+    _prebuilt = None         # their finished result
 
     def _cleanup_modal(self, context):
         wm = context.window_manager
@@ -4473,6 +5288,8 @@ class DROPLETS_OT_generate(bpy.types.Operator):
         self._gen = None
         self._micro = None
         self._flow = None
+        self._buf_gen = None
+        self._prebuilt = None
 
     def _finalize(self, context):
         p = context.scene.droplet_props
@@ -4484,15 +5301,26 @@ class DROPLETS_OT_generate(bpy.types.Operator):
             self.report({'ERROR'}, "Could not sample the surface")
             return {'CANCELLED'}
 
+        # The trails, beads and films are the slow part of finishing: build them
+        # a slice per timer tick (Esc still cancels) before the final, quick
+        # mesh creation.
+        if (self._prebuilt is None and self._buf_gen is None and flow is not None
+                and flow.plan is not None and flow.plan.movers):
+            self._buf_gen = iter_build_flow_buffers(
+                self._bm, flow, random.Random(int(p.seed) * 104729 + 13))
+            return {'RUNNING_MODAL'}
+
         try:
             obj, shell, mat, fobj = _finish_layers(
-                context, self, p, self._bm, self._src_obj, stats, micro, flow)
+                context, self, p, self._bm, self._src_obj, stats, micro, flow,
+                prebuilt=self._prebuilt)
         except BaseException:
             self._cleanup_modal(context)
             raise
 
         self._cleanup_modal(context)
         _flow_report(self, flow, context.scene)
+        _record_micro_diag(context.scene.droplet_props, micro)
         _micro_report(self, micro)
         haze = _make_haze(context, self, p, self._src_obj)
 
@@ -4518,6 +5346,7 @@ class DROPLETS_OT_generate(bpy.types.Operator):
         if p.min_radius > p.max_radius:
             self.report({'ERROR'}, "Min Radius must be <= Max Radius")
             return {'CANCELLED'}
+        _sync_spacing(self, p)
 
         src_obj, err = resolve_source_object(context)
         if err:
@@ -4566,6 +5395,19 @@ class DROPLETS_OT_generate(bpy.types.Operator):
             self.report({'WARNING'}, "Droplet generation cancelled")
             return {'CANCELLED'}
 
+        if event.type == 'TIMER' and self._buf_gen is not None:
+            t0 = time.monotonic()
+            try:
+                while time.monotonic() - t0 < MODAL_TIME_BUDGET_SEC:
+                    next(self._buf_gen)
+            except StopIteration as stop:
+                self._prebuilt, self._buf_gen = stop.value, None
+                return self._finalize(context)
+            except BaseException:
+                self._cleanup_modal(context)
+                raise
+            return {'RUNNING_MODAL'}
+
         if event.type == 'TIMER':
             t0 = time.monotonic()
             done = False
@@ -4590,6 +5432,7 @@ class DROPLETS_OT_generate(bpy.types.Operator):
         if p.min_radius > p.max_radius:
             self.report({'ERROR'}, "Min Radius must be <= Max Radius")
             return {'CANCELLED'}
+        _sync_spacing(self, p)
 
         src_obj, err = resolve_source_object(context)
         if err:
@@ -4634,6 +5477,7 @@ class DROPLETS_OT_generate(bpy.types.Operator):
         finally:
             bm.free()
         _flow_report(self, flow, context.scene)
+        _record_micro_diag(context.scene.droplet_props, micro)
         _micro_report(self, micro)
         haze = _make_haze(context, self, p, src_obj)
 
@@ -4772,11 +5616,69 @@ class DROPLETS_OT_apply_look(bpy.types.Operator):
         return {'FINISHED'}
 
 
+def _build_animated_droplets_objects(context, op, p, bm, records, settings,
+                                     src_obj, flow=None, prebuilt=None):
+    """Build animated Droplets (formation) and optional Droplets_Flow objects."""
+    split = flow is not None and flow.plan is not None and bool(flow.plan.movers)
+    static = fbuf = None
+    me = obj = ng = mat = fme = fobj = fng = None
+    try:
+        source = bm
+        active_records = records
+        if split:
+            static, fbuf, fattrs, _ribbons = prebuilt or build_flow_buffers(
+                bm, flow, random.Random(int(p.seed) * 104729 + 13))
+            source = static
+            if flow.static_records is not None:
+                active_records = flow.static_records
+
+        plan = plan_animation([r.center for r in active_records], settings)
+        attrs = droplet_vertex_attributes(
+            active_records, plan, source.vert_count
+        )
+        me = bpy.data.meshes.new("Droplets")
+        source.to_mesh(me)
+        write_animation_attributes(me, attrs)
+        ng = build_formation_node_group(settings.style)
+        obj = bpy.data.objects.new("Droplets", me)
+        _tag_droplets_object(obj, src_obj)
+        add_formation_modifier(obj, ng)
+        context.collection.objects.link(obj)
+        if p.add_material:
+            mat = build_material(p)
+            me.materials.append(mat)
+
+        if split:
+            fng = ensure_flow_group()
+            fme = bpy.data.meshes.new("Droplets_Flow")
+            fbuf.to_mesh(fme)
+            write_flow_attributes(fme, fattrs)
+            fobj = bpy.data.objects.new("Droplets_Flow", fme)
+            _tag_droplets_object(fobj, src_obj)
+            mod = fobj.modifiers.new(FLOW_MODIFIER_NAME, 'NODES')
+            mod.node_group = fng
+            context.collection.objects.link(fobj)
+            if mat is not None:
+                fme.materials.append(mat)
+                fme.materials.append(build_trail_material(p))
+                if p.film_enable:
+                    fme.materials.append(ensure_film_material(p))
+    except BaseException:
+        _discard(fobj, fme, None, op=op)
+        _discard(obj, me, ng, op=op)
+        raise
+    finally:
+        for buf in (static, fbuf):
+            if buf is not None:
+                buf.free()
+    return obj, fobj, mat, plan
+
+
 class DROPLETS_OT_generate_animation(bpy.types.Operator):
     bl_idname = "droplets.generate_animation"
     bl_label = "Generate Animation"
-    bl_description = ("Droplets form over time: one static mesh plus a "
-                      "Geometry Nodes modifier that grows each droplet")
+    bl_description = ("Droplets form over time (and flow downhill when "
+                      "Behaviour is set to Flowing)")
     bl_options = {'REGISTER', 'UNDO'}
 
     _timer = None
@@ -4784,9 +5686,13 @@ class DROPLETS_OT_generate_animation(bpy.types.Operator):
     _gen = None
     _stats = None
     _records = None
+    _flow = None
+    _buf_gen = None
+    _prebuilt = None
     _settings = None
     _warnings = None
     _src_obj = None
+    _slots_before = None
 
     def _cleanup_modal(self, context):
         wm = context.window_manager
@@ -4798,6 +5704,9 @@ class DROPLETS_OT_generate_animation(bpy.types.Operator):
             self._bm.free()
             self._bm = None
         self._gen = None
+        self._flow = None
+        self._buf_gen = None
+        self._prebuilt = None
 
     def _finalize(self, context):
         p = context.scene.droplet_props
@@ -4807,41 +5716,40 @@ class DROPLETS_OT_generate_animation(bpy.types.Operator):
             self.report({'ERROR'}, "Could not sample the surface")
             return {'CANCELLED'}
 
-        me = obj = ng = mat = None
+        if (self._prebuilt is None and self._buf_gen is None
+                and self._flow is not None and self._flow.plan is not None
+                and self._flow.plan.movers):
+            self._buf_gen = iter_build_flow_buffers(
+                self._bm, self._flow,
+                random.Random(int(p.seed) * 104729 + 13))
+            return {'RUNNING_MODAL'}
+
         try:
-            plan = plan_animation([r.center for r in self._records], self._settings)
-            attrs = droplet_vertex_attributes(
-                self._records, plan, self._bm.vert_count
-            )
-            me = bpy.data.meshes.new("Droplets")
-            self._bm.to_mesh(me)
-            write_animation_attributes(me, attrs)
-            ng = build_formation_node_group(self._settings.style)
-            obj = bpy.data.objects.new("Droplets", me)
-            _tag_droplets_object(obj, self._src_obj)
-            add_formation_modifier(obj, ng)
-            context.collection.objects.link(obj)
-            if p.add_material:
-                mat = build_material(p)
-                me.materials.append(mat)
+            obj, fobj, mat, plan = _build_animated_droplets_objects(
+                context, self, p, self._bm, self._records, self._settings,
+                self._src_obj, flow=self._flow, prebuilt=self._prebuilt)
         except BaseException:
-            _discard(obj, me, ng, op=self)
             self._cleanup_modal(context)
             raise
 
+        flow = self._flow
         self._cleanup_modal(context)
 
         if mat is not None:
             _apply_eevee_if_requested(self, context.scene, mat, p)
 
         _select_result_keep_source_active(context, obj, self._src_obj)
+        _warn_if_target_changed(self, self._src_obj, self._slots_before)
+        _flow_report(self, flow, context.scene)
 
         for w in self._warnings + frame_warnings(plan, context.scene):
             self.report({'WARNING'}, w)
         if not self._stats.reached:
             self.report({'WARNING'}, shortfall_message(self._stats))
-        self.report({'INFO'}, f"Created {self._stats.placed} droplets, formed "
-                              f"by frame {plan.end_frame:g}")
+        flow_msg = (f", {len(flow.plan.movers)} flowing"
+                    if fobj is not None else "")
+        self.report({'INFO'}, f"Created {self._stats.placed} droplets{flow_msg}, "
+                              f"formed by frame {plan.end_frame:g}")
         return {'FINISHED'}
 
     def invoke(self, context, event):
@@ -4855,6 +5763,7 @@ class DROPLETS_OT_generate_animation(bpy.types.Operator):
         if p.min_radius > p.max_radius:
             self.report({'ERROR'}, "Min Radius must be <= Max Radius")
             return {'CANCELLED'}
+        _sync_spacing(self, p)
 
         src_obj, err = resolve_source_object(context)
         if err:
@@ -4870,17 +5779,28 @@ class DROPLETS_OT_generate_animation(bpy.types.Operator):
             return {'CANCELLED'}
 
         self._src_obj = src_obj
+        self._slots_before = _material_slots_of(src_obj)
         self._stats = PlacementStats(target_count)
-        self._records = []
+        self._flow = _flow_job_for(context, p, sampler, src_obj, target_count)
+        self._records = self._flow.records if self._flow is not None else []
         self._bm = MeshBuffer()
         conform = (
             sampler.conform_coords
             if (sampler is not None and p.conform_surface)
             else None
         )
-        self._gen = iter_build_droplets(
-            self._bm, sample, rng, p, self._stats, self._records, conform=conform
-        )
+
+        def _iter_anim_build():
+            for _ in iter_build_droplets(
+                self._bm, sample, rng, p, self._stats, self._records,
+                conform=conform
+            ):
+                yield self._stats.placed
+            if self._flow is not None:
+                self._flow.plan = yield from iter_plan_flow(
+                    self._flow, self._records, p, None)
+
+        self._gen = _iter_anim_build()
 
         wm = context.window_manager
         wm.progress_begin(0, target_count)
@@ -4893,6 +5813,19 @@ class DROPLETS_OT_generate_animation(bpy.types.Operator):
             self._cleanup_modal(context)
             self.report({'WARNING'}, "Droplet animation generation cancelled")
             return {'CANCELLED'}
+
+        if event.type == 'TIMER' and self._buf_gen is not None:
+            t0 = time.monotonic()
+            try:
+                while time.monotonic() - t0 < MODAL_TIME_BUDGET_SEC:
+                    next(self._buf_gen)
+            except StopIteration as stop:
+                self._prebuilt, self._buf_gen = stop.value, None
+                return self._finalize(context)
+            except BaseException:
+                self._cleanup_modal(context)
+                raise
+            return {'RUNNING_MODAL'}
 
         if event.type == 'TIMER':
             t0 = time.monotonic()
@@ -4919,6 +5852,7 @@ class DROPLETS_OT_generate_animation(bpy.types.Operator):
         if p.min_radius > p.max_radius:
             self.report({'ERROR'}, "Min Radius must be <= Max Radius")
             return {'CANCELLED'}
+        _sync_spacing(self, p)
 
         src_obj, err = resolve_source_object(context)
         if err:
@@ -4926,10 +5860,9 @@ class DROPLETS_OT_generate_animation(bpy.types.Operator):
             return {'CANCELLED'}
 
         settings, warnings = resolve_animation_settings(p)
+        slots_before = _material_slots_of(src_obj)
         rng = random.Random(p.seed)
-        records = []
         bm = MeshBuffer()
-        me = obj = ng = mat = None
         try:
             sample, sampler = surface_sampler_pair(context, p, rng, target_obj=src_obj)
             target_count, _area = resolve_target_count(sampler, p)
@@ -4937,6 +5870,8 @@ class DROPLETS_OT_generate_animation(bpy.types.Operator):
                 self.report({'ERROR'}, "Could not sample the surface")
                 return {'CANCELLED'}
             stats = PlacementStats(target_count)
+            flow = _flow_job_for(context, p, sampler, src_obj, target_count)
+            records = flow.records if flow is not None else []
             conform = (
                 sampler.conform_coords
                 if (sampler is not None and p.conform_surface)
@@ -4947,22 +5882,10 @@ class DROPLETS_OT_generate_animation(bpy.types.Operator):
             if not records:
                 self.report({'ERROR'}, "Could not sample the surface")
                 return {'CANCELLED'}
-            plan = plan_animation([r.center for r in records], settings)
-            attrs = droplet_vertex_attributes(records, plan, bm.vert_count)
-            me = bpy.data.meshes.new("Droplets")
-            bm.to_mesh(me)
-            write_animation_attributes(me, attrs)
-            ng = build_formation_node_group(settings.style)
-            obj = bpy.data.objects.new("Droplets", me)
-            _tag_droplets_object(obj, src_obj)
-            add_formation_modifier(obj, ng)
-            context.collection.objects.link(obj)
-            if p.add_material:
-                mat = build_material(p)
-                me.materials.append(mat)
-        except BaseException:
-            _discard(obj, me, ng, op=self)
-            raise
+            if flow is not None:
+                flow.plan = plan_flow(flow, records, p, None)
+            obj, fobj, mat, plan = _build_animated_droplets_objects(
+                context, self, p, bm, records, settings, src_obj, flow=flow)
         finally:
             bm.free()
 
@@ -4970,36 +5893,91 @@ class DROPLETS_OT_generate_animation(bpy.types.Operator):
             _apply_eevee_if_requested(self, context.scene, mat, p)
 
         _select_result_keep_source_active(context, obj, src_obj)
+        _warn_if_target_changed(self, src_obj, slots_before)
+        _flow_report(self, flow, context.scene)
 
         for w in warnings + frame_warnings(plan, context.scene):
             self.report({'WARNING'}, w)
         if not stats.reached:
             self.report({'WARNING'}, shortfall_message(stats))
-        self.report({'INFO'}, f"Created {stats.placed} droplets, formed "
-                              f"by frame {plan.end_frame:g}")
+        flow_msg = (f", {len(flow.plan.movers)} flowing"
+                    if fobj is not None else "")
+        self.report({'INFO'}, f"Created {stats.placed} droplets{flow_msg}, "
+                              f"formed by frame {plan.end_frame:g}")
         return {'FINISHED'}
 
 
 class DROPLETS_OT_apply_material(bpy.types.Operator):
     bl_idname = "droplets.apply_material"
     bl_label = "Apply to Selected"
-    bl_description = "Build the droplet material and assign it to selected meshes"
+    bl_description = ("Build the droplet material and assign it to selected "
+                      "meshes. Meshes that already carry your own materials "
+                      "are skipped unless Replace Existing is ticked")
     bl_options = {'REGISTER', 'UNDO'}
+
+    replace: bpy.props.BoolProperty(
+        name="Replace Existing", default=False,
+        description="Also apply to objects the default skips (their own "
+                    "materials, a shared mesh, or a generation target); this "
+                    "clears the mesh's material slots")
 
     def execute(self, context):
         p = context.scene.droplet_props
         mat = build_material(p)
-        n = 0
+        n = skipped = 0
+        # Objects droplets were generated on belong to the user: never a
+        # default target of this button, even when they have no material yet.
+        targets = {o.get("droplet_source") for o in bpy.data.objects
+                   if o.get("droplet_source")}
         for o in context.selected_objects:
-            if o.type == 'MESH':
-                o.data.materials.clear()
-                o.data.materials.append(mat)
-                n += 1
-        if n == 0:
+            if o.type != 'MESH':
+                continue
+            slots = o.data.materials
+            foreign = [m for m in slots
+                       if m is not None and not m.get(OWNER_KEY)]
+            # A mesh shared with an unselected object would change that
+            # object's materials too.
+            n_sel = sum(1 for x in context.selected_objects if x.data is o.data)
+            shared = o.data.users > n_sel
+            if (foreign or shared or o.name in targets) and not self.replace:
+                skipped += 1                    # leave the user's objects alone
+                continue
+            if foreign:
+                slots.clear()
+                slots.append(mat)
+            elif len(slots):
+                slots[0] = mat                  # ours only: keep micro/trail slots
+            else:
+                slots.append(mat)
+            n += 1
+        if n == 0 and skipped == 0:
             self.report({'WARNING'}, "Select a mesh object first")
             return {'CANCELLED'}
-        _apply_eevee_if_requested(self, context.scene, mat, p)
-        self.report({'INFO'}, f"Material applied to {n} object(s)")
+        if skipped:
+            self.report({'WARNING'},
+                        f"Skipped {skipped} object(s): they carry your own "
+                        f"materials, share their mesh with another object, or "
+                        f"are a target droplets were generated on. Tick "
+                        f"Replace Existing in the operator panel to apply "
+                        f"anyway")
+        if n:
+            _apply_eevee_if_requested(self, context.scene, mat, p)
+            self.report({'INFO'}, f"Material applied to {n} object(s)")
+        return {'FINISHED'}
+
+
+class DROPLETS_OT_cleanup_unused(bpy.types.Operator):
+    bl_idname = "droplets.cleanup_unused"
+    bl_label = "Clean Up Unused Data"
+    bl_description = ("Remove the add-on's own materials and node groups that "
+                      "nothing uses any more. Your materials and node groups "
+                      "are never touched")
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        n = cleanup_unused_addon_data()
+        self.report({'INFO'}, f"Removed {n} unused datablock(s)" if n
+                    else "Nothing unused to remove")
         return {'FINISHED'}
 
 
@@ -5218,6 +6196,10 @@ class DROPLETS_PT_behaviour_shape(bpy.types.Panel):
             beh_box.prop(p, "flow_count")
             beh_box.prop(p, "flow_length", slider=True)
             beh_box.prop(p, "flow_speed")
+            beh_box.prop(p, "flow_gravity")
+            beh_box.prop(p, "flow_gravity_local")
+            beh_box.prop(p, "flow_meander")
+            beh_box.prop(p, "flow_stick", slider=True)
             beh_box.prop(p, "flow_width")
             beh_box.prop(p, "flow_thin_ratio", slider=True)
             beh_box.prop(p, "flow_beads")
@@ -5356,6 +6338,8 @@ class DROPLETS_PT_advanced(bpy.types.Panel):
         diag_col.prop(p, "diag_surface_area")
         diag_col.prop(p, "diag_target_count")
         diag_col.prop(p, "diag_placed_count")
+        diag_col.prop(p, "diag_micro_target_count")
+        diag_col.prop(p, "diag_micro_placed_count")
 
         geom_box = layout.box()
         geom_box.label(text="Geometry & Limits", icon='PREFERENCES')
@@ -5371,6 +6355,8 @@ class DROPLETS_PT_advanced(bpy.types.Panel):
         render_box.label(text="Render", icon='SHADING_RENDERED')
         render_box.prop(p, "eevee_setup")
 
+        layout.operator("droplets.cleanup_unused", icon='BRUSH_DATA')
+
 
 # ----------------------------------------------------------------------------
 classes = (
@@ -5378,6 +6364,7 @@ classes = (
     DROPLETS_OT_generate,
     DROPLETS_OT_generate_animation,
     DROPLETS_OT_apply_material,
+    DROPLETS_OT_cleanup_unused,
     DROPLETS_OT_remove_moisture,
     DROPLETS_OT_generate_haze,
     DROPLETS_OT_remove_haze,

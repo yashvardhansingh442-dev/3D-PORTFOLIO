@@ -1,0 +1,310 @@
+--- src/droplet_generator_orig.py	2026-12-09 06:27:55.543733604 +0000
++++ src/droplet_generator.py	2026-12-09 06:56:12.353194574 +0000
+@@ -1,7 +1,7 @@
+ bl_info = {
+     "name": "Droplet Generator",
+     "author": "AVU",
+-    "version": (1, 4, 6),
++    "version": (1, 4, 7),
+     "blender": (3, 0, 0),
+     "location": "View3D > Sidebar (N) > Droplets",
+     "description": "Scatter realistic water droplets over a mesh surface",
+@@ -49,7 +49,7 @@
+ 
+ # Condensation layers (Stage 1)
+ LAYER_MAIN, LAYER_MICRO = 0, 1       # per-face material slot of each layer
+-MICRO_SEGMENTS = 10                  # fine tier: tiny, low-poly
++MICRO_SEGMENTS = 10                  # fallback / flow beads
+ MICRO_SEGMENTS_MEDIUM = 12           # medium tier is big enough to show facets
+ MICRO_SPACING = 0.6                  # tighter packing than main droplets
+ MICRO_EMBED = 0.75                   # sunk in: low profile, no floating
+@@ -59,8 +59,25 @@
+ MICRO_STREAK_MAX = 1.25
+ # Two-tier size distribution (fractions of the micro size range)
+ MICRO_MEDIUM_SHARE = 0.30            # share of droplets in the medium tier
+-MICRO_TIER_SPLIT = 0.50              # fine tier: 0..split, medium tier: split..1
+-MICRO_FINE_BIAS = 1.5                # >1 packs the fine tier toward the smallest sizes
++MICRO_TIER_SPLIT = 0.50              # (legacy two-tier values, kept for scripts)
++MICRO_FINE_BIAS = 1.5
++# Three-tier size distribution (positions in the micro size range, 0..1).
++# Fine droplets never go below MICRO_FINE_FLOOR: a speck that small is under a
++# pixel in most renders, so it costs geometry and shows nothing.
++MICRO_FINE_SHARE = 0.58              # share of droplets in the fine tier
++MICRO_LARGE_SHARE = 0.10             # share in the occasional large tier
++MICRO_FINE_FLOOR = 0.12              # fine tier spans g = FLOOR .. FINE_TOP
++MICRO_FINE_TOP = 0.38
++MICRO_MEDIUM_TOP = 0.72              # medium tier spans FINE_TOP .. MEDIUM_TOP
++MICRO_FINE_POWER = 1.2               # >1 packs the fine tier toward its floor
++MICRO_LARGE_POWER = 1.5              # >1 keeps large beads near the tier floor
++# Geometry quality: segment count grows with droplet size, because the
++# polygonal-silhouette error in pixels is about R / n^2, so a droplet three
++# times larger needs about 1.7x the segments to look equally round.
++GEOM_SEG_MIN = 8
++GEOM_SEG_MAX = 40
++GEOM_SEG_BOOST = 1.5                 # the largest droplet gets 1.5 x Segments
++GEOM_SEG_RATIO_MIN = 0.55            # ... the smallest not less than 0.55 x
+ # Density model: Density 1 targets this effective packing fraction.
+ # Random sequential packing of discs jams near 0.55, so 0.50 is "very dense".
+ MICRO_PACK_MAX = 0.50
+@@ -82,7 +99,7 @@
+ # ----------------------------------------------------------------------------
+ # Material
+ # ----------------------------------------------------------------------------
+-DROPLET_MAT_GROUP_VERSION = 2
++DROPLET_MAT_GROUP_VERSION = 3          # v3: adds the EEVEE Fallback input
+ 
+ PRESETS = {
+     "WATER": dict(
+@@ -203,6 +220,7 @@
+         ng, "Max Transmission Bounces", 'INPUT', 'NodeSocketInt'
+     )
+     s_shad = _group_socket(ng, "Limit Shadows", 'INPUT', 'NodeSocketFloat')
++    s_fb = _group_socket(ng, "EEVEE Fallback", 'INPUT', 'NodeSocketFloat')
+     _group_socket(ng, "Shader", 'OUTPUT', 'NodeSocketShader')
+ 
+     for sock, default, lo, hi in (
+@@ -212,6 +230,7 @@
+         (s_trans, 1.0, 0.0, 1.0),
+         (s_bounces, 5, 0, 32),
+         (s_shad, 0.102, 0.0, 1.0),
++        (s_fb, 0.0, 0.0, 1.0),
+     ):
+         if hasattr(sock, "default_value"):
+             sock.default_value = default
+@@ -295,7 +314,51 @@
+     links.new(mix_depth.outputs["Shader"], mix_shad.inputs[1])
+     links.new(transp.outputs["BSDF"], mix_shad.inputs[2])
+ 
+-    links.new(mix_shad.outputs["Shader"], gout.inputs["Shader"])
++    # EEVEE fallback.  EEVEE refracts only what it can see on screen, and a
++    # droplet lying on an opaque surface hides that surface from its own
++    # refraction rays, so a transmissive droplet renders as a grey, hollow
++    # ball (plain Principled and Glass BSDF do the same).  This branch shows
++    # the surface through the droplet instead: Fresnel mix of a gloss layer
++    # over a clear layer whose tint darkens toward the rim, like a thin lens.
++    # Fac 0 (Cycles) never uses it.
++    fres = nodes.new("ShaderNodeFresnel")
++    fres.location = (-200, -620)
++    links.new(gin.outputs["IOR"], fres.inputs["IOR"])
++    gloss = nodes.new("ShaderNodeBsdfGlossy")
++    gloss.location = (20, -700)
++    gloss.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
++    links.new(gin.outputs["Roughness"], gloss.inputs["Roughness"])
++    lw = nodes.new("ShaderNodeLayerWeight")
++    lw.location = (-200, -820)
++    lw.inputs["Blend"].default_value = 0.35
++    rim_dark = nodes.new("ShaderNodeVectorMath")
++    rim_dark.operation = 'SCALE'
++    rim_dark.location = (-200, -980)
++    rim_dark.inputs["Scale"].default_value = 0.55
++    links.new(gin.outputs["Base Color"], rim_dark.inputs[0])
++    clear = nodes.new("ShaderNodeBsdfTransparent")
++    clear.location = (20, -820)
++    links.new(gin.outputs["Base Color"], clear.inputs["Color"])
++    rim = nodes.new("ShaderNodeBsdfTransparent")
++    rim.location = (20, -940)
++    links.new(rim_dark.outputs[0], rim.inputs["Color"])
++    mix_rim = nodes.new("ShaderNodeMixShader")
++    mix_rim.location = (240, -860)
++    links.new(lw.outputs["Facing"], mix_rim.inputs["Fac"])
++    links.new(clear.outputs["BSDF"], mix_rim.inputs[1])
++    links.new(rim.outputs["BSDF"], mix_rim.inputs[2])
++    mix_gloss = nodes.new("ShaderNodeMixShader")
++    mix_gloss.location = (460, -760)
++    links.new(fres.outputs["Fac"], mix_gloss.inputs["Fac"])
++    links.new(mix_rim.outputs["Shader"], mix_gloss.inputs[1])
++    links.new(gloss.outputs["BSDF"], mix_gloss.inputs[2])
++    mix_fb = nodes.new("ShaderNodeMixShader")
++    mix_fb.location = (600, 0)
++    links.new(gin.outputs["EEVEE Fallback"], mix_fb.inputs["Fac"])
++    links.new(mix_shad.outputs["Shader"], mix_fb.inputs[1])
++    links.new(mix_gloss.outputs["Shader"], mix_fb.inputs[2])
++    gout.location = (820, 0)
++    links.new(mix_fb.outputs["Shader"], gout.inputs["Shader"])
+     ng["_droplet_mat_version"] = DROPLET_MAT_GROUP_VERSION
+     return ng
+ 
+@@ -368,6 +431,21 @@
+         sock.default_value = value
+ 
+ 
++def _eevee_fallback_wanted(p):
++    """True when the scene renders with EEVEE and EEVEE Refraction is on.
++
++    Read from the current scene each time the material inputs are written
++    (generate, Apply Material, any material slider).  After switching engine
++    press Apply Material, or touch a slider, to refresh it.
++    """
++    if not getattr(p, "eevee_setup", True):
++        return False
++    try:
++        return bpy.context.scene.render.engine in EEVEE_ENGINES
++    except Exception:
++        return False
++
++
+ def update_material_inputs(mat, p):
+     """Update exposed shader inputs and volume absorption without rebuilding.
+ 
+@@ -391,6 +469,7 @@
+     _set_group_input(grp, "Max Transmission Bounces",
+                      getattr(p, "max_ray_bounces", 5))
+     _set_group_input(grp, "Limit Shadows", getattr(p, "limit_shadows", 0.102))
++    _set_group_input(grp, "EEVEE Fallback", 1.0 if _eevee_fallback_wanted(p) else 0.0)
+ 
+     if p.absorption > 0.0:
+         if vol is None:
+@@ -2919,8 +2998,26 @@
+     return tpl
+ 
+ 
+-def build_stagnant_droplet(bm, pos, t, b, n, r, props, rng):
+-    """Return (coords (N, 3), Topology). `bm` is unused (API compatibility)."""
++def adaptive_segments(base, r, r_ref, lo=GEOM_SEG_MIN, hi=GEOM_SEG_MAX):
++    """Even segment count for a droplet of radius r.
++
++    `base` is the Segments setting, `r_ref` the largest droplet radius.  The
++    count follows sqrt(r / r_ref): GEOM_SEG_BOOST x base for the largest
++    droplet, never below GEOM_SEG_RATIO_MIN x base (and `lo`) for the rest.
++    """
++    if r_ref <= 0.0 or r <= 0.0:
++        return int(max(lo, base))
++    f = GEOM_SEG_BOOST * math.sqrt(min(r / r_ref, 1.0))
++    f = max(f, GEOM_SEG_RATIO_MIN)
++    n = int(round(base * f / 2.0)) * 2
++    return int(min(max(n, lo), hi))
++
++
++def build_stagnant_droplet(bm, pos, t, b, n, r, props, rng, segments=None):
++    """Return (coords (N, 3), Topology). `bm` is unused (API compatibility).
++
++    `segments` overrides props.segments (adaptive resolution, see
++    adaptive_segments); without it the old behaviour applies."""
+     sx, sy, sz = droplet_axes(
+         r, props.max_radius, props.height, props.streak, rng.random(),
+         getattr(props, "height_min", HEIGHT_MIN),
+@@ -2937,7 +3034,8 @@
+     amp3 = rng.uniform(0.01, 0.035)
+     slope = math.sqrt(max(0.0, 1.0 - n.z * n.z))
+ 
+-    tpl = _uv_template(props.segments, max(4, props.segments // 2))
++    seg = int(props.segments if segments is None else segments)
++    tpl = _uv_template(seg, max(4, seg // 2))
+ 
+     # cos(k*theta + phase) via angle addition: no trig per droplet.
+     radial = tpl.horiz * (
+@@ -2964,8 +3062,8 @@
+     return co, tpl.topo
+ 
+ 
+-def build_droplet(bm, pos, t, b, n, r, props, rng):
+-    return build_stagnant_droplet(bm, pos, t, b, n, r, props, rng)
++def build_droplet(bm, pos, t, b, n, r, props, rng, segments=None):
++    return build_stagnant_droplet(bm, pos, t, b, n, r, props, rng, segments)
+ 
+ 
+ # ----------------------------------------------------------------------------
+@@ -3261,7 +3359,9 @@
+             t, b = fp.basis
+         else:
+             t, b = flow_basis(n, rng, p.streak_jitter)
+-        co, topo = build_droplet(bm, pos, t, b, n, r, p, rng)
++        co, topo = build_droplet(
++            bm, pos, t, b, n, r, p, rng,
++            segments=adaptive_segments(p.segments, r, p.max_radius))
+         if conform is not None:
+             co = conform(co, pos, n)
+         first = bm.append(co, topo)
+@@ -3280,18 +3380,24 @@
+ # Microdroplet layer (Stage 1)
+ # ----------------------------------------------------------------------------
+ def micro_radius(u, r_lo, r_hi):
+-    """Quantile function of the two-tier micro size distribution (u in 0..1).
++    """Quantile function of the three-tier micro size distribution (0..1).
+ 
+-    Fine tier (70%): small, biased toward the low end. Medium tier (30%):
+-    spread evenly across the upper half of the range, so the layer has
+-    droplets big enough to read. Continuous and monotonic at the tier join.
+-    """
+-    fine = 1.0 - MICRO_MEDIUM_SHARE
+-    if u < fine:
+-        g = MICRO_TIER_SPLIT * (u / fine) ** MICRO_FINE_BIAS
++    Fine (58%): the smallest droplets that still read, packed toward the
++    low end.  Medium (32%): spread evenly, the visible variation.  Large
++    (10%): occasional beads at the top of the micro range, mostly near the
++    tier's lower edge.  Continuous and monotonic at both joins.
++    """
++    fine_end = MICRO_FINE_SHARE
++    med_end = 1.0 - MICRO_LARGE_SHARE
++    if u < fine_end:
++        g = MICRO_FINE_FLOOR + (MICRO_FINE_TOP - MICRO_FINE_FLOOR) \
++            * (u / fine_end) ** MICRO_FINE_POWER
++    elif u < med_end:
++        t = (u - fine_end) / (med_end - fine_end)
++        g = MICRO_FINE_TOP + (MICRO_MEDIUM_TOP - MICRO_FINE_TOP) * t
+     else:
+-        t = (u - fine) / MICRO_MEDIUM_SHARE
+-        g = MICRO_TIER_SPLIT + (1.0 - MICRO_TIER_SPLIT) * t
++        t = (u - med_end) / MICRO_LARGE_SHARE
++        g = MICRO_MEDIUM_TOP + (1.0 - MICRO_MEDIUM_TOP) * t ** MICRO_LARGE_POWER
+     return r_lo + (r_hi - r_lo) * g
+ 
+ 
+@@ -3435,14 +3541,15 @@
+ def iter_build_micro(bm, micro, main_grid, conform=None):
+     mp, rng = micro.props, micro.rng
+     grid = _MicroGrid(main_grid, mp)
+-    mid_r = mp.min_radius + (mp.max_radius - mp.min_radius) * MICRO_TIER_SPLIT
++    main_p = getattr(mp, "_base", mp)      # the user's props: Segments, main radius
+     for pos, n, r in place_droplets(micro.sample, rng, mp, grid, micro.stats,
+                                     radius=micro.radius):
+         mp.height = rng.uniform(*MICRO_HEIGHT)
+         mp.streak = rng.uniform(1.0, MICRO_STREAK_MAX)
+-        mp.segments = MICRO_SEGMENTS_MEDIUM if r > mid_r else MICRO_SEGMENTS
+         t, b = flow_basis(n, rng, math.pi)          # random in-plane rotation
+-        co, topo = build_stagnant_droplet(bm, pos, t, b, n, r, mp, rng)
++        seg = adaptive_segments(main_p.segments, r, main_p.max_radius,
++                                lo=MICRO_SEGMENTS)
++        co, topo = build_stagnant_droplet(bm, pos, t, b, n, r, mp, rng, seg)
+         # Fast path on gentle surfaces; conform only where a probe says the
+         # surface bends away under this droplet (see MICRO_CONFORM_TOL).
+         if conform is not None and micro_needs_conform(
+@@ -3495,7 +3602,10 @@
+ FLOW_RING_SPACING = 0.35      # ring spacing along the rivulet, in radii
+ FLOW_PROFILE_VERTS = 9        # vertices across the rivulet (rounder meniscus)
+ FLOW_HALF_WIDTH = 0.50        # rivulet half-width, in droplet radii (was 0.40)
+-FLOW_HEIGHT = 0.85            # rivulet height / half-width (was 0.55)
++FLOW_HEIGHT = 0.55            # rivulet height / half-width (was 0.85: tube-like)
++FLOW_PROFILE_POWER = 2.0      # cross-section sin(t)^p: 0.5 = ellipse (vertical edges), 2 = parabola (finite contact angle)
++FLOW_TIP_LEN = 0.06           # fraction of the run over which the trail start tapers in
++FLOW_TIP_MIN = 0.30           # width at the very start, fraction of full
+ FLOW_TAPER_START = 0.70       # width at the rivulet's start, fraction of full
+ FLOW_MIN_HALF_WIDTH = 0.30    # width floor, in main Min Radius (thin trails)
+ # Two trail types, like real glass: long straight threads and wide wobbly runs.
+@@ -4053,9 +4163,14 @@
+         wob += min(0.5, (ra - rb) / rb) * np.exp(-((u - ue) / 0.035) ** 2)
+     wob = np.maximum(wob, 0.35)
+     half = FLOW_HALF_WIDTH * mover.width * r0 * taper * grow * slow * wob
++    tip = np.clip(u / FLOW_TIP_LEN, 0.0, 1.0)         # taper the blunt start
++    tip = tip * tip * (3.0 - 2.0 * tip)
++    tipf = FLOW_TIP_MIN + (1.0 - FLOW_TIP_MIN) * tip
++    half = half * tipf
++    floor = (FLOW_MIN_HALF_WIDTH * p.min_radius * (0.5 + 0.5 * tip)
++             if p is not None else 0.0)
+     if p is not None:
+-        half = np.maximum(half, FLOW_MIN_HALF_WIDTH * p.min_radius)
+-    floor = FLOW_MIN_HALF_WIDTH * p.min_radius if p is not None else 0.0
++        half = np.maximum(half, floor)
+     half_l = np.maximum(half * np.clip(
+         1.0 + 0.10 * wobble * _smooth_noise(rings, 5, rng), 0.7, 1.35), floor)
+     half_r = np.maximum(half * np.clip(
+@@ -4068,7 +4183,8 @@
+     c_ = np.cos(th)[None, :]
+     x = (np.where(c_ >= 0.0, half_r[:, None], half_l[:, None]) * c_
+          + centre[:, None])
+-    z = height[:, None] * np.sin(th)[None, :] - 0.2 * height[:, None]
++    z = (height[:, None] * np.abs(np.sin(th))[None, :] ** FLOW_PROFILE_POWER
++         - 0.2 * height[:, None])
+     ground = pts[:, None, :] + x[:, :, None] * side[:, None, :]
+     nrm_all = np.repeat(nrm[:, None, :], m, axis=1)
+     if sampler is not None:
