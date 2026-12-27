@@ -4,7 +4,7 @@
 <p align="center"><b>Procedural water droplets and condensation for Blender.</b></p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-1.4.1-blue">
+  <img alt="version" src="https://img.shields.io/badge/version-1.4.7-blue">
   <img alt="Blender" src="https://img.shields.io/badge/Blender-5.2%20tested-orange">
   <img alt="Python" src="https://img.shields.io/badge/Python-add--on-3776AB">
   <img alt="Geometry Nodes" src="https://img.shields.io/badge/Geometry%20Nodes-animation-4c9a2a">
@@ -222,16 +222,15 @@ You can make droplets appear over time, like condensation forming on a cold surf
 
 ### Compatibility
 
-- **Tested:** Blender 5.2 LTS.
+- **Tested:** Blender 5.2.0 LTS (Windows).
 - **Declared minimum:** Blender 3.0. Versions 3.0 – 5.1 have not been tested yet.
 - Works with Cycles and EEVEE. No extra software is needed.
-- Operating systems tested: _add yours here_.
 
-### Limitations
+### Limitations & Performance
 
 - Very large or very dense surfaces hit the droplet caps. Raise them if you need more.
 - Animation and flow timing are fixed when you generate, so generate again after changing them.
-- Performance on very complex meshes and heavy scenes hasn't been measured yet. If you try it, please tell us how it went.
+- Measured in Blender 5.2.0 LTS background mode up to 10,000 droplets (with surface conformity enabled): `~1.9 s` for 1,000 droplets, `~7.1 s` for 3,000 droplets, and `~22.6 s` for 10,000 droplets (`~8.7 ms/frame` Geometry Nodes playback). See [PERFORMANCE_REPORT.md](validation/benchmarks/PERFORMANCE_REPORT.md) for full details.
 
 Found a bug? See [how to report one](DEVELOPER.md#reporting-a-bug).
 
@@ -243,6 +242,7 @@ For people who want to script the add-on, understand how it works or contribute:
 
 - **[Developer guide](DEVELOPER.md):** Python scripting, internals, repository layout, testing and contributing.
 - **[Settings reference](PARAMETERS.md):** every setting with its default and range.
+- **[Performance report](validation/benchmarks/PERFORMANCE_REPORT.md):** Blender 5.2.0 LTS workload benchmarks and memory audit.
 
 ## License
 
