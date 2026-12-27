@@ -24,6 +24,9 @@ class Vector:
         x, y, z = seq
         self.x, self.y, self.z = float(x), float(y), float(z)
 
+    def __len__(self):
+        return 3
+
     def __iter__(self):
         return iter((self.x, self.y, self.z))
 
@@ -97,6 +100,13 @@ class Matrix:
         m.rows[0][3], m.rows[1][3], m.rows[2][3] = v.x, v.y, v.z
         return m
 
+    @property
+    def translation(self):
+        return Vector((self.rows[0][3], self.rows[1][3], self.rows[2][3]))
+
+    def copy(self):
+        return Matrix([list(r) for r in self.rows])
+
     def transposed(self):
         return Matrix(list(map(list, zip(*self.rows))))
 
@@ -109,6 +119,12 @@ class Matrix:
 
     def to_3x3(self):
         return Matrix([r[:3] for r in self.rows[:3]])
+
+    def determinant(self):
+        a = self.rows
+        return (a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1])
+                - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
+                + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]))
 
     def inverted_safe(self):
         a = self.rows
@@ -137,6 +153,18 @@ class Matrix:
                             for k in range(len(o.rows)))
                         for j in range(len(o.rows[0]))]
                        for i in range(len(self.rows))])
+
+    def __len__(self):
+        return len(self.rows)
+
+    def __getitem__(self, idx):
+        return self.rows[idx]
+
+    def __len__(self):
+        return 3
+
+    def __iter__(self):
+        return iter(self.rows)
 
 
 class Quaternion:
@@ -193,6 +221,9 @@ class _Coll:
         self.kind = kind
         self.items = []
 
+    def __len__(self):
+        return 3
+
     def __iter__(self):
         return iter(self.items)
 
@@ -226,6 +257,9 @@ class _Face:
     def __init__(self, verts):
         self.verts = tuple(verts)
         self.smooth = False
+
+    def __len__(self):
+        return 3
 
     def __iter__(self):
         return iter(self.verts)
@@ -272,16 +306,56 @@ class _FakeBMesh:
         me.droplet_count = len(self.spheres)
 
 
+class _PropList(list):
+    def foreach_get(self, attr, seq):
+        idx = 0
+        for item in self:
+            val = getattr(item, attr)
+            if isinstance(val, (Vector, tuple, list)):
+                for c in val:
+                    seq[idx] = c
+                    idx += 1
+            else:
+                seq[idx] = val
+                idx += 1
+
+    def foreach_set(self, attr, seq):
+        pass
+
+
+class _BlenderObj(types.SimpleNamespace):
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self._id_props = {}
+
+    def __setitem__(self, k, v):
+        self._id_props[k] = v
+
+    def __getitem__(self, k):
+        return self._id_props[k]
+
+    def get(self, k, default=None):
+        return self._id_props.get(k, default)
+
+
 class _Collection(list):
     def link(self, o):
         self.append(o)
 
     def new(self, *a, **k):
-        o = types.SimpleNamespace(name=a[0] if a else "", args=a)
+        o = _BlenderObj(name=a[0] if a else "", args=a)
         o.materials = []
+        o.polygons = []
+        o.users_collection = ()
         o.select_set = lambda state: None
+        o.from_pydata = lambda verts, edges, faces: None
+        o.update = lambda: None
         self.append(o)
         return o
+
+    def remove(self, o, **k):
+        if o in self:
+            super().remove(o)
 
     def get(self, name):
         return None
@@ -338,7 +412,21 @@ class FakeBVHTree:
         self._tris = tris  # [(a, b, c, normal, idx)]
 
     @classmethod
-    def FromPolygons(cls, vertices, polygons):
+    def FromObject(cls, ev, dg=None):
+        me = getattr(ev, "mesh", None) or getattr(ev, "data", None)
+        if me is None:
+            me = ev.to_mesh()
+        verts = [tuple(v.co) for v in me.vertices]
+        if hasattr(me, "polygons") and me.polygons:
+            polys = [tuple(p.vertices) for p in me.polygons]
+        else:
+            if hasattr(me, "calc_loop_triangles"):
+                me.calc_loop_triangles()
+            polys = [tuple(t.vertices) for t in getattr(me, "loop_triangles", [])]
+        return cls.FromPolygons(verts, polys)
+
+    @classmethod
+    def FromPolygons(cls, vertices, polygons, all_triangles=False):
         cls.builds += 1
         tris = []
         for idx, poly in enumerate(polygons):

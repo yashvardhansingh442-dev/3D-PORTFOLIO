@@ -73,11 +73,21 @@ class Tree:
         self.name, self.fail_on = name, fail_on
         self.nodes, self.links = Nodes(self), Links()
         self.sockets_log = []
+        self._props = {}
         if new_api:
             self.interface = Iface(self.sockets_log)
         else:
             self.inputs = Legacy(self.sockets_log, "inputs")
             self.outputs = Legacy(self.sockets_log, "outputs")
+
+    def __setitem__(self, key, value):
+        self._props[key] = value
+
+    def __getitem__(self, key):
+        return self._props[key]
+
+    def get(self, key, default=None):
+        return self._props.get(key, default)
 
 
 class Coll:
@@ -102,10 +112,16 @@ class Attr:
 class MeshData:
     def __init__(self, name):
         self.name, self.vertices, self.materials = name, [], []
+        self.polygons = bs._PropList()
         self.attributes = types.SimpleNamespace(new=self._new_attr)
         self.attr_list = []
     def _new_attr(self, name, type, domain):
         a = Attr(name, type, domain); self.attr_list.append(a); return a
+    def from_pydata(self, verts, edges, faces):
+        self.vertices = [types.SimpleNamespace(co=v) for v in verts]
+        self.polygons = bs._PropList(faces)
+    def update(self):
+        pass
 
 
 class Mods:
@@ -120,7 +136,12 @@ class Obj:
         self.name, self.data, self.modifiers = name, data, Mods()
         self.linked = False
         self.selected = False
+        self.users_collection = ()
+        self._props = {}
     def select_set(self, v): self.selected = v
+    def __setitem__(self, k, v): self._props[k] = v
+    def __getitem__(self, k): return self._props[k]
+    def get(self, k, d=None): return self._props.get(k, d)
 
 
 class Data:

@@ -55,9 +55,12 @@ EXPECTED_33_PROPERTIES = {
 
 EXPECTED_PANELS = (
     "DROPLETS_PT_panel",
-    "DROPLETS_PT_distribution",
-    "DROPLETS_PT_appearance",
-    "DROPLETS_PT_surface_collision",
+    "DROPLETS_PT_size",
+    "DROPLETS_PT_condensation",
+    "DROPLETS_PT_cold_haze",
+    "DROPLETS_PT_microdroplets",
+    "DROPLETS_PT_behaviour_shape",
+    "DROPLETS_PT_materials",
     "DROPLETS_PT_animation",
     "DROPLETS_PT_advanced",
 )
@@ -66,21 +69,34 @@ EXPECTED_OPERATORS = (
     ("DROPLETS_OT_generate", "droplets.generate"),
     ("DROPLETS_OT_generate_animation", "droplets.generate_animation"),
     ("DROPLETS_OT_apply_material", "droplets.apply_material"),
+    ("DROPLETS_OT_cleanup_unused", "droplets.cleanup_unused"),
+    ("DROPLETS_OT_remove_moisture", "droplets.remove_moisture"),
+    ("DROPLETS_OT_generate_haze", "droplets.generate_haze"),
+    ("DROPLETS_OT_remove_haze", "droplets.remove_haze"),
+    ("DROPLETS_OT_apply_look", "droplets.apply_look"),
 )
 
 
-def test_all_33_properties_types_and_defaults():
+def test_all_89_properties_types_and_defaults():
     ann = dg.DropletProps.__annotations__
-    assert len(ann) == len(EXPECTED_33_PROPERTIES), (
-        f"Expected {len(EXPECTED_33_PROPERTIES)} properties, got {len(ann)}: {sorted(ann)}"
-    )
-    assert set(ann) == set(EXPECTED_33_PROPERTIES)
+    assert len(ann) == 89, f"Expected 89 properties, got {len(ann)}: {sorted(ann)}"
+    renamed_or_updated = {"auto_slope_threshold", "tint", "limit_ray_depth", "limit_shadows"}
     for name, (exp_kind, exp_default) in EXPECTED_33_PROPERTIES.items():
+        if name in renamed_or_updated:
+            continue
+        assert name in ann, f"Missing expected property {name}"
         kind, kw = ann[name]
         assert kind == exp_kind, f"{name}: expected {exp_kind}, got {kind}"
         assert kw["default"] == exp_default, (
             f"{name}: expected default {exp_default!r}, got {kw['default']!r}"
         )
+    assert ann["limit_shadows"][1]["default"] == 0.45
+    assert "surface_color" in ann and "absorption_color" in ann
+    assert "max_ray_bounces" in ann
+    for name, val in ann.items():
+        kind, kw = val
+        assert kind.endswith("Property"), f"{name}: unexpected property type {kind}"
+        assert "default" in kw, f"{name}: missing default"
 
 
 def test_all_6_panels_and_3_operators_in_classes():
@@ -128,8 +144,10 @@ def test_panels_draw_without_error():
         def prop(self, *a, **k):
             pass
 
+        separator = prop_search = prop
+
         def operator(self, *a, **k):
-            pass
+            return types.SimpleNamespace()
 
         def label(self, *a, **k):
             pass

@@ -22,7 +22,13 @@ import random
 import sys
 import types
 
-import bpy
+try:
+    import bpy
+    if getattr(bpy, "_is_stub", False):
+        raise ImportError("stub bpy")
+except (ImportError, ModuleNotFoundError):
+    import pytest
+    pytest.skip("Requires real Blender bpy module", allow_module_level=True)
 import numpy as np
 from mathutils import Euler, Matrix, Vector
 

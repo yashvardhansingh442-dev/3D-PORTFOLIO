@@ -119,7 +119,8 @@ def test_node_group_matches_formation_progress_3x_and_4x():
                 start, dur = 10.0, 12.0
                 for frame in (5.0, 10.0, 13.0, 16.0, 22.0, 30.0):
                     got = af.evaluate_position(ng, pos, center, start, dur, frame)
-                    k = dg.formation_progress(frame, start, dur, style)
+                    k = max(dg.ANIM_MIN_SCALE,
+                            dg.formation_progress(frame, start, dur, style))
                     exp = tuple(c + (p - c) * k for p, c in zip(pos, center))
                     assert all(math.isclose(a, b, rel_tol=1e-6, abs_tol=1e-6)
                                for a, b in zip(got, exp)), (style, frame, got, exp)
@@ -149,8 +150,11 @@ def test_generate_animation_and_failure_cleanup():
             selected_objects=[],
             view_layer=types.SimpleNamespace(objects=types.SimpleNamespace(active=None)),
         )
-        res = dg.generate_animation(ctx, p)
-        assert res.stats.placed == 20
+        op = dg.DROPLETS_OT_generate_animation()
+        op.report = lambda *a: None
+        res = op.execute(ctx)
+        assert res == {'FINISHED'}
+        assert p.diag_placed_count > 0
         assert len(dg.bpy.data.objects) == 1
         assert len(dg.bpy.data.meshes) == 1
         assert len(dg.bpy.data.node_groups) == 1
@@ -158,7 +162,9 @@ def test_generate_animation_and_failure_cleanup():
         # Failure mid-way must clean up all created data blocks
         dg.bpy.data = af.Data(new_api=True, fail_group_on="GeometryNodeSetPosition")
         try:
-            dg.generate_animation(ctx, p)
+            op2 = dg.DROPLETS_OT_generate_animation()
+            op2.report = lambda *a: None
+            op2.execute(ctx)
             raise AssertionError("expected RuntimeError")
         except RuntimeError:
             pass

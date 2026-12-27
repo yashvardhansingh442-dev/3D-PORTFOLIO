@@ -47,8 +47,8 @@ class FakeTri:
 
 class FakeMesh:
     def __init__(self, verts, tris):
-        self._verts = [type("V", (), {"co": Vector(v)})() for v in verts]
-        self._tris = [FakeTri(t, local_normal(verts, t)) for t in tris]
+        self._verts = bs._PropList([type("V", (), {"co": Vector(v)})() for v in verts])
+        self._tris = bs._PropList([FakeTri(t, local_normal(verts, t)) for t in tris])
         self.valid = True
         self.calc_calls = 0
     def _chk(self):

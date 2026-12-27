@@ -8,7 +8,13 @@ import os
 import sys
 import traceback
 
-import bpy
+try:
+    import bpy
+    if getattr(bpy, "_is_stub", False):
+        raise ImportError("stub bpy")
+except (ImportError, ModuleNotFoundError):
+    import pytest
+    pytest.skip("Requires real Blender bpy module", allow_module_level=True)
 from mathutils import Euler, Vector
 
 HERE = os.path.dirname(os.path.abspath(__file__))

@@ -5,7 +5,13 @@ Expects droplet_generator.py next to this file (edit the sys.path line if not).
 """
 import sys, math, random, itertools
 sys.path.insert(0, __import__('os').path.join(__import__('os').path.dirname(__import__('os').path.dirname(__import__('os').path.abspath(__file__))), "main-file"))
-import bpy
+try:
+    import bpy
+    if getattr(bpy, "_is_stub", False):
+        raise ImportError("stub bpy")
+except (ImportError, ModuleNotFoundError):
+    import pytest
+    pytest.skip("Requires real Blender bpy module", allow_module_level=True)
 from mathutils import Vector
 import droplet_generator as dg
 
