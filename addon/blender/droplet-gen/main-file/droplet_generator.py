@@ -996,6 +996,15 @@ def remove_moisture(host=None, keep=None):
     return n
 
 
+def _set_gn_input(mod, sock_id, val):
+    """Assign a Geometry Nodes modifier input across Blender 3.x–5.2+."""
+    props = getattr(mod, "properties", None)
+    if props is not None and hasattr(props, "inputs") and sock_id in props.inputs:
+        props.inputs[sock_id]["value"] = val
+    else:
+        mod[sock_id] = val
+
+
 def create_moisture_shell(context, p, host):
     """Create the Moisture object for `host` (replacing any previous one)."""
     if "interface" not in bpy.types.NodeTree.bl_rna.properties:
@@ -1021,8 +1030,8 @@ def create_moisture_shell(context, p, host):
         mod.node_group = ng
         ids = {i.name: i.identifier for i in ng.interface.items_tree
                if i.item_type == 'SOCKET' and i.in_out == 'INPUT'}
-        mod[ids["Host"]] = host
-        mod[ids["Distance"]] = dist
+        _set_gn_input(mod, ids["Host"], host)
+        _set_gn_input(mod, ids["Distance"], dist)
         obj.update_tag()
         remove_moisture(host, keep=obj)
         _tidy_name(obj, "Moisture")
@@ -2452,6 +2461,9 @@ CONFORM_GRID_LEVELS = (3, 5)    # try 3x3 then 5x5 before exact fallback
 CONFORM_POS_TOL = 0.01          # probe position error, fraction of droplet radius
 CONFORM_NRM_DOT_TOL = 0.998     # probe normal agreement (~3.6 deg)
 CONFORM_NODE_DOT_MIN = 0.97     # adjacent grid-node normals (~14 deg) => no crease
+_CONFORM_UNIT_AXES = {k: tuple(float(v) for v in np.linspace(-1.0, 1.0, k))
+                      for k in CONFORM_GRID_LEVELS}
+_CONFORM_UNIT_PROBES = np.array([[0.37, -0.61], [-0.73, 0.29]], dtype=np.float64)
 
 
 class SurfaceSampler:
@@ -2646,24 +2658,37 @@ class SurfaceSampler:
     # ------------------------------------------------------------------
     @staticmethod
     def _tangent_axes(n):
-        helper = np.array([1.0, 0.0, 0.0]) if abs(n[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
-        e1 = np.cross(n, helper)
-        e1 /= np.linalg.norm(e1)
-        e2 = np.cross(n, e1)
-        return e1, e2
+        nx, ny, nz = float(n[0]), float(n[1]), float(n[2])
+        if abs(nx) < 0.9:
+            # cross(n, (1, 0, 0)) = (0, nz, -ny)
+            ex, ey, ez = 0.0, nz, -ny
+        else:
+            # cross(n, (0, 1, 0)) = (-nz, 0, nx)
+            ex, ey, ez = -nz, 0.0, nx
+        inv = 1.0 / math.sqrt(ex * ex + ey * ey + ez * ez)
+        ex *= inv; ey *= inv; ez *= inv
+        # cross(n, e1)
+        fx = ny * ez - nz * ey
+        fy = nz * ex - nx * ez
+        fz = nx * ey - ny * ex
+        return (np.array((ex, ey, ez), dtype=np.float64),
+                np.array((fx, fy, fz), dtype=np.float64))
 
     @staticmethod
     def _bilerp(ax_min, ax_max, grids, xy):
         """Bilinear lookup. grids: (k, k, c) array; xy: (m, 2) lateral coords."""
         k = grids.shape[0]
-        f = (xy - ax_min) / (ax_max - ax_min) * (k - 1)
-        f = np.clip(f, 0.0, (k - 1) - 1e-9)
-        i = f[:, 0].astype(np.intp)
-        j = f[:, 1].astype(np.intp)
-        u = (f[:, 0] - i)[:, None]
-        w = (f[:, 1] - j)[:, None]
-        return ((grids[i, j] * (1 - u) + grids[i + 1, j] * u) * (1 - w)
-                + (grids[i, j + 1] * (1 - u) + grids[i + 1, j + 1] * u) * w)
+        scale = (k - 1) / (ax_max - ax_min)
+        fx = np.clip((xy[:, 0] - ax_min) * scale, 0.0, (k - 1) - 1e-9)
+        fy = np.clip((xy[:, 1] - ax_min) * scale, 0.0, (k - 1) - 1e-9)
+        i = fx.astype(np.intp)
+        j = fy.astype(np.intp)
+        u = (fx - i)[:, None]
+        w = (fy - j)[:, None]
+        om_u = 1.0 - u
+        om_w = 1.0 - w
+        return ((grids[i, j] * om_u + grids[i + 1, j] * u) * om_w
+                + (grids[i, j + 1] * om_u + grids[i + 1, j + 1] * u) * w)
 
     def _query(self, point):
         hit = self.nearest(Vector((float(point[0]), float(point[1]), float(point[2]))))
@@ -2673,43 +2698,82 @@ class SurfaceSampler:
         return (np.array(loc, dtype=np.float64),
                 np.array(nrm, dtype=np.float64), float(dist))
 
-    def _fit_grid(self, pos, n, e1, e2, L, k, max_lat, reach, hit0):
+    def _query_into(self, out_row, x, y, z):
+        hit = self.nearest(Vector((x, y, z)))
+        if hit is None:
+            return False
+        loc, nrm, dist = hit
+        out_row[0], out_row[1], out_row[2] = loc[0], loc[1], loc[2]
+        out_row[3], out_row[4], out_row[5] = nrm[0], nrm[1], nrm[2]
+        out_row[6] = float(dist)
+        return True
+
+    def _fit_grid(self, pos, n, e1, e2, L, k, max_lat, reach, hit0, prev_g=None):
         """Return interpolated (Q, NQ, D) callable fields, or None if the
         local surface is too irregular for the k x k fit."""
-        ax = np.linspace(-L, L, k)
-        G = np.empty((k, k, 7))          # [q(3), nq(3), dist]
+        px, py, pz = float(pos[0]), float(pos[1]), float(pos[2])
+        e1x, e1y, e1z = float(e1[0]), float(e1[1]), float(e1[2])
+        e2x, e2y, e2z = float(e2[0]), float(e2[1]), float(e2[2])
+        uax = _CONFORM_UNIT_AXES[k]
+        G = np.empty((k, k, 7), dtype=np.float64)  # [q(3), nq(3), dist]
         mid = k // 2
-        for i in range(k):
-            for j in range(k):
-                if i == mid and j == mid:
-                    res = hit0
+        can_reuse = prev_g is not None and k == 5 and prev_g.shape[0] == 3
+        for i, ui in enumerate(uax):
+            axi = ui * L
+            bx = px + e1x * axi
+            by = py + e1y * axi
+            bz = pz + e1z * axi
+            for j, uj in enumerate(uax):
+                if can_reuse and (i & 1) == 0 and (j & 1) == 0:
+                    G[i, j] = prev_g[i >> 1, j >> 1]
+                elif i == mid and j == mid:
+                    G[i, j, 0:3] = hit0[0]
+                    G[i, j, 3:6] = hit0[1]
+                    G[i, j, 6] = hit0[2]
                 else:
-                    res = self._query(pos + e1 * ax[i] + e2 * ax[j])
-                if res is None:
-                    return None
-                G[i, j, 0:3], G[i, j, 3:6], G[i, j, 6] = res
+                    axj = uj * L
+                    if not self._query_into(G[i, j],
+                                            bx + e2x * axj,
+                                            by + e2y * axj,
+                                            bz + e2z * axj):
+                        return None, None
         nq = G[:, :, 3:6]
         if (G[:, :, 6] > reach).any() or (nq @ n <= 0.0).any():
-            return None
+            return None, G
         # Neighbouring grid nodes must have similar normals (no crease).
         if ((nq[:-1] * nq[1:]).sum(axis=2) < CONFORM_NODE_DOT_MIN).any():
-            return None
+            return None, G
         if ((nq[:, :-1] * nq[:, 1:]).sum(axis=2) < CONFORM_NODE_DOT_MIN).any():
-            return None
+            return None, G
         # Probe at two off-grid points; the interpolant must reproduce them.
-        probes = np.array([[0.37 * L, -0.61 * L], [-0.73 * L, 0.29 * L]])
+        probes = _CONFORM_UNIT_PROBES * L
         pred = self._bilerp(-L, L, G, probes)
-        for (px, py), p in zip(probes, pred):
-            res = self._query(pos + e1 * px + e2 * py)
-            if res is None:
-                return None
-            q, nrm, _d = res
-            if np.linalg.norm(q - p[0:3]) > CONFORM_POS_TOL * max_lat:
-                return None
-            pn = p[3:6] / max(np.linalg.norm(p[3:6]), 1e-12)
-            if float(pn @ nrm) < CONFORM_NRM_DOT_TOL:
-                return None
-        return ax, G
+        tol_pos_sq = (CONFORM_POS_TOL * max_lat) ** 2
+        for idx in range(2):
+            prx = float(probes[idx, 0])
+            pry = float(probes[idx, 1])
+            hit = self.nearest(Vector((px + e1x * prx + e2x * pry,
+                                       py + e1y * prx + e2y * pry,
+                                       pz + e1z * prx + e2z * pry)))
+            if hit is None:
+                return None, G
+            loc, nrm, _d = hit
+            p_row = pred[idx]
+            dx = loc[0] - p_row[0]
+            dy = loc[1] - p_row[1]
+            dz = loc[2] - p_row[2]
+            if dx * dx + dy * dy + dz * dz > tol_pos_sq:
+                return None, G
+            pnx, pny, pnz = p_row[3], p_row[4], p_row[5]
+            plen = math.sqrt(pnx * pnx + pny * pny + pnz * pnz)
+            if plen > 1e-12:
+                invp = 1.0 / plen
+                dotp = (pnx * nrm[0] + pny * nrm[1] + pnz * nrm[2]) * invp
+            else:
+                dotp = 0.0
+            if dotp < CONFORM_NRM_DOT_TOL:
+                return None, G
+        return G, G
 
     def conform_droplet(self, verts, pos, n):
         """BMVert-list wrapper around conform_coords (kept for compatibility)."""
@@ -2742,8 +2806,8 @@ class SurfaceSampler:
 
         d = co - pos_a
         h = d @ n_a
-        d_lat = d - np.outer(h, n_a)
-        lat_r = np.linalg.norm(d_lat, axis=1)
+        d_lat = d - h[:, None] * n_a
+        lat_r = np.sqrt((d_lat * d_lat).sum(axis=1))
         max_lat = float(lat_r.max())
         max_h = float(max(h.max(), 0.0))
 
@@ -2757,13 +2821,14 @@ class SurfaceSampler:
             e1, e2 = self._tangent_axes(n_a)
             L = max_lat * 1.001
             xy = np.stack([d_lat @ e1, d_lat @ e2], axis=1)
+            prev_g = None
             for k in CONFORM_GRID_LEVELS:
-                fit = self._fit_grid(pos_a, n_a, e1, e2, L, k, max_lat, reach, hit0)
-                if fit is not None:
-                    _ax, G = fit
+                G, prev_g = self._fit_grid(pos_a, n_a, e1, e2, L, k, max_lat, reach, hit0, prev_g)
+                if G is not None:
                     F = self._bilerp(-L, L, G, xy)
                     Q, NQ, D = F[:, 0:3], F[:, 3:6], F[:, 6]
-                    NQ = NQ / np.maximum(np.linalg.norm(NQ, axis=1), 1e-12)[:, None]
+                    nq_len = np.sqrt((NQ * NQ).sum(axis=1))
+                    NQ = NQ / np.maximum(nq_len, 1e-12)[:, None]
                     ok = np.ones(m, dtype=bool)
                     self.fast_count += 1
                     break
