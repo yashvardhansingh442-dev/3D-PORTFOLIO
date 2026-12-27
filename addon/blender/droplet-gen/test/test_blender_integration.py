@@ -69,19 +69,23 @@ def test_registration_cycle():
     print("\n[1] Registration / Unregistration / Re-registration")
     dg.register()
     check("register() adds Scene.droplet_props", hasattr(bpy.context.scene, "droplet_props"))
-    check("all 6 panels registered", all(
+    check("all 9 panels registered", all(
         hasattr(bpy.types, p) for p in (
-            "DROPLETS_PT_panel", "DROPLETS_PT_distribution", "DROPLETS_PT_appearance",
-            "DROPLETS_PT_surface_collision", "DROPLETS_PT_animation", "DROPLETS_PT_advanced",
+            "DROPLETS_PT_panel", "DROPLETS_PT_size", "DROPLETS_PT_condensation",
+            "DROPLETS_PT_cold_haze", "DROPLETS_PT_microdroplets",
+            "DROPLETS_PT_behaviour_shape", "DROPLETS_PT_materials",
+            "DROPLETS_PT_animation", "DROPLETS_PT_advanced",
         )
     ))
-    check("all 3 operators registered", all(
+    check("all 8 operators registered", all(
         getattr(bpy.ops.droplets, op).get_rna_type() is not None
-        for op in ("generate", "generate_animation", "apply_material")
+        for op in ("generate", "generate_animation", "apply_material",
+                   "cleanup_unused", "remove_moisture", "generate_haze",
+                   "remove_haze", "apply_look")
     ))
     p = bpy.context.scene.droplet_props
     prop_keys = [k for k in p.bl_rna.properties.keys() if k not in ("rna_type", "name")]
-    check("all 33 properties registered", len(prop_keys) == 33, f"count={len(prop_keys)}")
+    check("all 89 properties registered", len(prop_keys) == 89, f"count={len(prop_keys)}")
 
     dg.unregister()
     check("unregister() removes Scene.droplet_props", not hasattr(bpy.context.scene, "droplet_props"))
@@ -90,31 +94,32 @@ def test_registration_cycle():
 
 
 def test_geometries_and_behaviours():
-    print("\n[2] Geometries & Behaviour Modes (AUTO, STAGNANT, FLOWING)")
+    print("\n[2] Geometries & Behaviour Modes (STAGNANT, FLOWING)")
     clear_scene()
 
-    # 1. UV Sphere - AUTO
+    # 1. UV Sphere - STAGNANT
     bpy.ops.mesh.primitive_uv_sphere_add(radius=1.0, segments=24, ring_count=16)
     uv_sphere = bpy.context.active_object
     p = bpy.context.scene.droplet_props
-    p.count = 80
+    p.density = 0.25
     p.seed = 1
-    p.behaviour_mode = "AUTO"
+    p.behaviour_mode = "STAGNANT"
     res = bpy.ops.droplets.generate()
-    drop_obj = bpy.context.active_object
-    check("UV Sphere AUTO finished", res == {'FINISHED'} and drop_obj is not uv_sphere)
-    check("UV Sphere AUTO produced vertices", len(drop_obj.data.vertices) > 0)
+    drop_obj = next((o for o in bpy.context.selected_objects if o.get("is_droplets_object")), None)
+    check("UV Sphere STAGNANT finished", res == {'FINISHED'} and drop_obj is not None and drop_obj is not uv_sphere)
+    check("UV Sphere STAGNANT produced vertices", drop_obj is not None and len(drop_obj.data.vertices) > 0)
 
     # 2. Cylinder - FLOWING
     clear_scene()
     bpy.ops.mesh.primitive_cylinder_add(radius=1.0, depth=2.0, vertices=24)
     cyl = bpy.context.active_object
     p = bpy.context.scene.droplet_props
-    p.count = 60
+    p.density = 0.25
     p.seed = 2
     p.behaviour_mode = "FLOWING"
     res = bpy.ops.droplets.generate()
-    check("Cylinder FLOWING finished", res == {'FINISHED'} and len(bpy.context.active_object.data.vertices) > 0)
+    flow_obj = next((o for o in bpy.context.selected_objects if o.get("is_droplets_object") or "Droplets" in o.name), None)
+    check("Cylinder FLOWING finished", res == {'FINISHED'} and flow_obj is not None and len(flow_obj.data.vertices) > 0)
 
     # 3. Scaled and rotated Sphere - STAGNANT + conformity check
     clear_scene()
@@ -124,12 +129,12 @@ def test_geometries_and_behaviours():
     sr_sphere.rotation_euler = Euler((0.5, 0.3, 0.8), 'XYZ')
     bpy.context.view_layer.update()
     p = bpy.context.scene.droplet_props
-    p.count = 60
+    p.density = 0.25
     p.seed = 3
     p.behaviour_mode = "STAGNANT"
     res = bpy.ops.droplets.generate()
-    drop_sr = bpy.context.active_object
-    check("Scaled+Rotated Sphere STAGNANT finished", res == {'FINISHED'} and len(drop_sr.data.vertices) > 0)
+    drop_sr = next((o for o in bpy.context.selected_objects if o.get("is_droplets_object")), None)
+    check("Scaled+Rotated Sphere STAGNANT finished", res == {'FINISHED'} and drop_sr is not None and len(drop_sr.data.vertices) > 0)
 
     # 4. Plane - STAGNANT
     clear_scene()
@@ -141,15 +146,16 @@ def test_geometries_and_behaviours():
     res = bpy.ops.droplets.generate()
     check("Plane STAGNANT finished", res == {'FINISHED'} and len(bpy.context.active_object.data.vertices) > 0)
 
-    # 5. Concave surface (bowl-shaped torus) - AUTO
+    # 5. Concave surface (bowl-shaped torus) - FLOWING
     clear_scene()
     bpy.ops.mesh.primitive_torus_add(major_radius=1.2, minor_radius=0.4, major_segments=32, minor_segments=16)
     p = bpy.context.scene.droplet_props
-    p.count = 80
+    p.density = 0.25
     p.seed = 5
-    p.behaviour_mode = "AUTO"
+    p.behaviour_mode = "FLOWING"
     res = bpy.ops.droplets.generate()
-    check("Concave Torus AUTO finished", res == {'FINISHED'} and len(bpy.context.active_object.data.vertices) > 0)
+    torus_obj = next((o for o in bpy.context.selected_objects if o.get("is_droplets_object")), None)
+    check("Concave Torus FLOWING finished", res == {'FINISHED'} and torus_obj is not None and len(torus_obj.data.vertices) > 0)
 
 
 def test_materials():
@@ -191,10 +197,10 @@ def test_animation_integration():
     p.anim_random_timing = False
 
     res = bpy.ops.droplets.generate_animation()
-    anim_obj = bpy.context.active_object
-    check("generate_animation finished", res == {'FINISHED'} and anim_obj is not sphere)
-    check("Geometry Nodes modifier attached", dg.MODIFIER_NAME in anim_obj.modifiers)
-    check("Animation attributes written", all(
+    anim_obj = next((o for o in bpy.context.selected_objects if o.get("is_droplets_object")), None)
+    check("generate_animation finished", res == {'FINISHED'} and anim_obj is not None and anim_obj is not sphere)
+    check("Geometry Nodes modifier attached", anim_obj is not None and dg.MODIFIER_NAME in anim_obj.modifiers)
+    check("Animation attributes written", anim_obj is not None and all(
         a in anim_obj.data.attributes for a in (dg.ATTR_START, dg.ATTR_DURATION, dg.ATTR_CENTER)
     ))
 
@@ -329,7 +335,7 @@ def test_failure_recovery_and_stability():
         objs_before = len(bpy.data.objects)
         meshes_before = len(bpy.data.meshes)
         ngs_before = len(bpy.data.node_groups)
-        cancelled = run_cancelled(bpy.ops.droplets.generate_animation, "animation failed")
+        cancelled = run_cancelled(bpy.ops.droplets.generate_animation, "Simulated mid-generation failure")
         check("Interrupted animation cleaned up all data blocks",
               cancelled
               and len(bpy.data.objects) == objs_before

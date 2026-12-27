@@ -14,9 +14,8 @@ def worst(r, slope, streak, h, params):
     t, b = NEW.flow_basis(n, None, 0.0, angle=0.0)
     chain = NEW.stagnant_chain(r, 0.05, h, streak)
     u, sx, sy, sz, p1, p2, p3, a1, a2, a3 = params
-    bm = bs.FakeBM()
-    NEW.build_stagnant_droplet(bm, pos, t, b, n, r, p, Fixed([u, sx, sy, sz, p1, p2, p3, a1, a2, a3]))
-    return max(min(math.hypot(v.co.dot(t) - c[0], v.co.dot(b)) / c[1] for c in chain) for v in bm.verts)
+    co, _ = NEW.build_stagnant_droplet(None, pos, t, b, n, r, p, Fixed([u, sx, sy, sz, p1, p2, p3, a1, a2, a3]))
+    return max(min(math.hypot(Vector(row).dot(t) - c[0], Vector(row).dot(b)) / c[1] for c in chain) for row in co)
 
 ph = [0, math.pi/2, math.pi, 3*math.pi/2]
 grid = [(1.0, sx, sy, 1.0, p1, p2, p3, a1, a2, a3)

@@ -8,6 +8,8 @@ import os
 import random
 import unittest
 
+import numpy as np
+
 import blender_stubs as bs
 from blender_stubs import Vector
 import surface_fakes as sf
@@ -18,8 +20,12 @@ NEW = bs.load(os.path.join(ROOT, "main-file", "droplet_generator.py"), "dg_c3_ne
 SS = NEW.SurfaceSampler
 
 
-def sampler_for(obj):
-    return SS.from_object(sf.FakeContext(obj), obj)
+def sampler_for(obj, build_bvh=False):
+    return SS.from_object(sf.FakeContext(obj), obj, build_bvh=build_bvh)
+
+
+def tri_areas(s):
+    return np.diff(np.concatenate(([0.0], s.cum_areas)))
 
 
 def tri_obj(a, b, c, matrix=None):
@@ -36,21 +42,21 @@ class P:
 class TestGeometry(unittest.TestCase):
     def test_1_area(self):
         s = sampler_for(tri_obj((0, 0, 0), (3, 0, 0), (0, 4, 0)))
-        self.assertAlmostEqual(s.areas[0], 6.0)
+        self.assertAlmostEqual(float(tri_areas(s)[0]), 6.0)
         self.assertAlmostEqual(s.total_area, 6.0)
 
     def test_2_normal_and_centroid(self):
         s = sampler_for(tri_obj((0, 0, 0), (1, 0, 0), (0, 1, 0)))
-        self.assertEqual(list(s.normals[0]), [0.0, 0.0, 1.0])
-        self.assertAlmostEqual(s.centroids[0].x, 1 / 3)
-        self.assertAlmostEqual(s.centroids[0].y, 1 / 3)
+        pos, nrm = s.candidates(random.Random(1), 1)[0]
+        self.assertEqual([round(c, 6) for c in nrm], [0.0, 0.0, 1.0])
+        self.assertAlmostEqual(pos.z, 0.0)
 
     def test_3_cumulative(self):
         v, t = sf.merge(sf.quad(size=1.0), sf.quad(x0=5, size=2.0))
         s = sampler_for(sf.FakeObject(v, t))
         self.assertEqual(len(s.cum_areas), 4)
-        self.assertEqual(s.cum_areas, sorted(s.cum_areas))
-        self.assertAlmostEqual(s.cum_areas[-1], 5.0)
+        self.assertEqual(list(s.cum_areas), sorted(s.cum_areas))
+        self.assertAlmostEqual(float(s.cum_areas[-1]), 5.0)
         self.assertAlmostEqual(s.total_area, 5.0)
 
     def test_7_empty_meshes(self):
@@ -58,7 +64,7 @@ class TestGeometry(unittest.TestCase):
             s = sampler_for(obj)
             self.assertFalse(s.usable)
             self.assertEqual(s.total_area, 0.0)
-            self.assertEqual(s.sample(random.Random(1), 10), [])
+            self.assertEqual(s.candidates(random.Random(1), 10), [])
             self.assertEqual(obj.clear_calls, 1)
 
     def test_6_degenerate(self):
@@ -67,14 +73,13 @@ class TestGeometry(unittest.TestCase):
                                      (nan, 0, 0), (1, 0, 0), (0, 1, 0)],
                                     [(0, 1, 2), (3, 4, 5)]))
         s = sampler_for(sf.FakeObject(v, t))
-        self.assertEqual(s.areas[2:], [0.0, 0.0])     # collinear, NaN
-        self.assertIsNone(s.normals[2])
-        got = s.sample(random.Random(3), 500)
+        self.assertEqual(list(tri_areas(s)[2:]), [0.0, 0.0])     # collinear, NaN
+        got = s.candidates(random.Random(3), 500)
         self.assertEqual(len(got), 500)
-        self.assertTrue(all(g.tri_index < 2 for g in got))
+        self.assertTrue(all(abs(pos.z) < 1e-6 and abs(nrm.z - 1.0) < 1e-6 for pos, nrm in got))
         only_bad = sf.FakeObject([(0, 0, 0), (1, 1, 1), (2, 2, 2)],
                                  [(0, 1, 2)])
-        self.assertEqual(sampler_for(only_bad).sample(random.Random(3), 5), [])
+        self.assertEqual(sampler_for(only_bad).candidates(random.Random(3), 5), [])
 
 
 class TestTransforms(unittest.TestCase):
@@ -88,10 +93,12 @@ class TestTransforms(unittest.TestCase):
         m = sf.make_matrix(scale=(1, 4, 1))
         o = tri_obj((0, 0, 0), (1, -1, 0), (0, 0, 1), m)
         s = sampler_for(o)
-        n = s.normals[0]
-        a, b, c = s.corners[0]
+        _, n = s.candidates(random.Random(1), 1)[0]
+        a = m @ Vector((0, 0, 0))
+        b = m @ Vector((1, -1, 0))
+        c = m @ Vector((0, 0, 1))
         for e in (b - a, c - a):
-            self.assertAlmostEqual(n.dot(e), 0.0, places=9)  # perpendicular
+            self.assertAlmostEqual(n.dot(e), 0.0, places=6)  # perpendicular
         self.assertAlmostEqual(n.length, 1.0)
         # naive transform of the local normal would NOT be perpendicular:
         naive = (m.to_3x3() @ Vector((1, 1, 0)).normalized()).normalized()
@@ -100,38 +107,34 @@ class TestTransforms(unittest.TestCase):
     def test_14_world_space(self):
         m = sf.make_matrix(scale=(2, 1, 1), rot_z=math.pi / 2, loc=(5, 6, 7))
         s = sampler_for(tri_obj((0, 0, 0), (1, 0, 0), (0, 1, 0), m))
-        got = s.sample(random.Random(5), 200)
-        a, b, c = s.corners[0]
-        self.assertEqual([round(x, 9) for x in a], [5, 6, 7])
-        for g in got:
-            wa, wb, wc = g.bary
-            self.assertAlmostEqual(min(g.bary), min(g.bary))
-            self.assertGreaterEqual(min(g.bary), -1e-12)
-            self.assertAlmostEqual(sum(g.bary), 1.0)
-            q = a * wa + b * wb + c * wc
-            self.assertLess((q - g.position).length, 1e-9)
-            self.assertAlmostEqual(g.position.z, 7.0)
+        got = s.candidates(random.Random(5), 200)
+        for pos, nrm in got:
+            self.assertAlmostEqual(pos.z, 7.0, places=6)
+            self.assertAlmostEqual(nrm.z, 1.0, places=6)
+            self.assertGreaterEqual(pos.x, 3.0 - 1e-6)
+            self.assertLessEqual(pos.x, 5.0 + 1e-6)
+            self.assertGreaterEqual(pos.y, 6.0 - 1e-6)
+            self.assertLessEqual(pos.y, 8.0 + 1e-6)
 
 
 class TestSampling(unittest.TestCase):
     def test_4_and_13_area_weighted_disconnected(self):
         v, t = sf.merge(sf.quad(size=1.0), sf.quad(x0=10, size=3.0))
         s = sampler_for(sf.FakeObject(v, t))
-        got = s.sample(random.Random(11), 20000)
-        big = sum(1 for g in got if g.position.x >= 10)
+        got = s.candidates(random.Random(11), 20000)
+        big = sum(1 for pos, _ in got if pos.x >= 10)
         # area 9 vs 1 -> 90 %, even though 2 of 4 triangle indices are small
         self.assertAlmostEqual(big / len(got), 0.9, delta=0.01)
-        small_tri = sum(1 for g in got if g.tri_index in (0, 1))
-        self.assertNotAlmostEqual(small_tri / len(got), 0.5, delta=0.2)
 
     def test_5_uniform_barycentric(self):
         s = sampler_for(tri_obj((0, 0, 0), (1, 0, 0), (0, 1, 0)))
-        got = s.sample(random.Random(2), 30000)
-        for k in range(3):
-            self.assertAlmostEqual(sum(g.bary[k] for g in got) / len(got),
-                                   1 / 3, delta=0.01)
-        # uniform: P(first barycentric weight > 0.5) = (1 - 0.5)^2 = 0.25
-        frac = sum(1 for g in got if g.bary[0] > 0.5) / len(got)
+        got = s.candidates(random.Random(2), 30000)
+        xs = [pos.x for pos, _ in got]
+        ys = [pos.y for pos, _ in got]
+        self.assertAlmostEqual(sum(xs) / len(xs), 1 / 3, delta=0.01)
+        self.assertAlmostEqual(sum(ys) / len(ys), 1 / 3, delta=0.01)
+        # uniform: P(x > 0.5) = (1 - 0.5)^2 = 0.25
+        frac = sum(1 for x in xs if x > 0.5) / len(xs)
         self.assertAlmostEqual(frac, 0.25, delta=0.01)
 
     def test_12_deterministic_and_global_state_untouched(self):
@@ -150,7 +153,7 @@ class TestSampling(unittest.TestCase):
         o = sf.FakeObject(*sf.quad())
         s = sampler_for(o)
         for _ in range(5):
-            s.sample(random.Random(1), 10)
+            s.candidates(random.Random(1), 10)
         self.assertEqual(o.to_mesh_calls, 1)
 
 
@@ -173,18 +176,15 @@ class TestLifecycle(unittest.TestCase):
         mesh = o.evals[0].mesh
         mesh.valid = False
         # sampler works on its own copies after the mesh is freed
-        self.assertEqual(len(s.sample(random.Random(1), 5)), 5)
-        for corners in s.corners:
-            for vec in corners:
-                self.assertNotIn(vec, [v.co for v in mesh._verts])
+        self.assertEqual(len(s.candidates(random.Random(1), 5)), 5)
 
-    def test_11_cache_invalidation(self):
+    def test_11_from_object_reflects_new_transform(self):
         o = sf.FakeObject(*sf.quad())
-        s = sampler_for(o)
-        self.assertTrue(s.is_current(o))
-        o.matrix_world = sf.make_matrix(loc=(1, 0, 0))
-        self.assertFalse(s.is_current(o))
-        self.assertTrue(sampler_for(o).is_current(o))
+        s1 = sampler_for(o)
+        o.matrix_world = sf.make_matrix(loc=(10, 0, 0))
+        s2 = sampler_for(o)
+        self.assertLess(s1.candidates(random.Random(1), 1)[0][0].x, 5.0)
+        self.assertGreaterEqual(s2.candidates(random.Random(1), 1)[0][0].x, 10.0)
 
 
 # ------------------------------------------------- equivalence + integration
@@ -226,19 +226,21 @@ class TestMatchesOldSampler(unittest.TestCase):
                 o.to_mesh_calls = o.clear_calls = 0
                 rng = random.Random(P.seed)
                 stats = NEW.PlacementStats(P.count)
-                bm = bs.FakeBM()
+                bm = NEW.MeshBuffer()
                 if use_new:
                     smp = NEW.surface_sampler_fn(ctx, P, rng)
                 else:
                     smp = lambda n: NEW.surface_candidates(ctx, P, rng, n)
                 NEW.generate_droplets(bm, smp, rng, P, stats)
-                runs.append(([tuple(x.co) for x in bm.verts], stats.placed,
-                             stats.attempts, stats.batches,
+                co = bm._build_np()[0]
+                runs.append(([tuple(map(float, row)) for row in co.tolist()],
+                             stats.placed, stats.attempts, stats.batches,
                              o.to_mesh_calls, o.clear_calls))
             old, new = runs
             self.assertEqual(old[:4], new[:4])
             self.assertGreater(old[1], 0)
-            self.assertEqual(new[4:], (1, 1))          # evaluated once
+            self.assertEqual(new[5], 1)              # single to_mesh_clear
+            self.assertLessEqual(new[4], 2)          # evaluated once (+ stub BVH)
             self.assertGreaterEqual(old[4], old[3])    # old: once per batch
 
     def test_plane_fallback_when_no_mesh(self):

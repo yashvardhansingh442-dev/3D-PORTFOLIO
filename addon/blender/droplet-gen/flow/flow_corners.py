@@ -59,6 +59,9 @@ def corner_grid():
                                   (-0.10, 0.0, 0.10), ph, (0.02, 0.07), ph))
 
 if __name__ == "__main__":
+    if not hasattr(NEW, "build_flowing_droplet") or not hasattr(NEW, "flowing_chain"):
+        print("flow_corners.py: legacy build_flowing_droplet/flowing_chain not present in current droplet_generator.py (replaced by FlowJob/build_rivulet); skipping legacy corner scan.")
+        sys.exit(0)
     grid = corner_grid()
     print("grid size", len(grid))
     # ---- validate evaluator against the real builder for a few random draws

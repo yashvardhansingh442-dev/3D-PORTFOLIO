@@ -18,15 +18,17 @@ class P:
         self.behaviour_mode, self.auto_slope_threshold = "STAGNANT", 35.0
         self.__dict__.update(kw)
 
-def sample_points(bm):
-    pts = [v.co for v in bm.verts]
-    for f in bm.faces:
-        vs = [v.co for v in f]
-        for i in range(len(vs)):
-            pts.append((vs[i] + vs[(i + 1) % len(vs)]) * 0.5)   # edge midpoints
-        c = Vector((0, 0, 0))
-        for v in vs: c = c + v
-        pts.append(c * (1.0 / len(vs)))                           # face centroid
+def sample_points(co, topo):
+    pts = [Vector(row) for row in co]
+    for arr in (topo.tris, topo.quads):
+        for face in arr:
+            vs = [pts[int(k)] for k in face]
+            for i in range(len(vs)):
+                pts.append((vs[i] + vs[(i + 1) % len(vs)]) * 0.5)   # edge midpoints
+            c = Vector((0, 0, 0))
+            for v in vs:
+                c = c + v
+            pts.append(c * (1.0 / len(vs)))                           # face centroid
     return pts
 
 def normal(slope_deg, az_deg):
@@ -39,11 +41,10 @@ def measure(mode, r, slope, az, seed, **kw):
     rng = random.Random(seed)
     fp = NEW.make_footprint(pos, n, r, p, rng)
     t, b = fp.basis if fp.basis else NEW.flow_basis(n, rng, p.streak_jitter)
-    bm = bs.FakeBM()
-    NEW.build_droplet(bm, pos, t, b, n, r, p, rng, behaviour=fp.behaviour)
+    co, topo = NEW.build_droplet(None, pos, t, b, n, r, p, rng)
     sph = [(Vector(s[:3]), s[3]) for s in fp.spheres]
     lat = full = 0.0; arg_l = arg_f = None
-    for q in sample_points(bm):
+    for q in sample_points(co, topo):
         d = q - pos
         u, w, z = d.dot(t), d.dot(b), d.dot(n)
         bl = min(math.sqrt((u - (c - pos).dot(t)) ** 2 + w * w) / rr for c, rr in sph)
@@ -53,7 +54,7 @@ def measure(mode, r, slope, az, seed, **kw):
     return lat, full, arg_l, arg_f, fp
 
 if __name__ == "__main__":
-    mode = sys.argv[1]
+    mode = sys.argv[1] if len(sys.argv) > 1 else "STAGNANT"
     rows = []
     if mode == "FLOWING":
         grid = itertools.product((0.5, 1.0, 1.25), (0.0, 0.5, 1.0), (0, 20, 45, 90),

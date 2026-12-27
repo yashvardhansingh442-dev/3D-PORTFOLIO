@@ -16,7 +16,8 @@ try:
     out_names = [i.name for i in ng.interface.items_tree if i.item_type == 'SOCKET' and i.in_out == 'OUTPUT']
     print("DropletMat inputs:", in_names)
     print("DropletMat outputs:", out_names)
-    assert in_names == ["Base Color", "Roughness", "IOR", "Limit Ray Depth", "Limit Shadows"]
+    assert in_names == ["Base Color", "Roughness", "IOR", "Transmission",
+                        "Max Transmission Bounces", "Limit Shadows", "EEVEE Fallback"]
     assert out_names == ["Shader"]
     # Also test full generate operator on a plane
     res = bpy.ops.droplets.generate()

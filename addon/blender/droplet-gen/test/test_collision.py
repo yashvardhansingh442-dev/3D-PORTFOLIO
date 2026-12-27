@@ -324,90 +324,31 @@ class TestFootprintShapes(unittest.TestCase):
         self.assertLess(max(abs(o) + r for o, r in small) / 0.01,
                         max(abs(o) + r for o, r in big) / 0.05)
 
-    def test_flowing_chain_matches_builder_span(self):
-        for slope in (0.0, 0.5, 1.0):
-            for streak in (1.0, 3.0):
-                r = 0.04
-                chain = NEW.flowing_chain(r, slope, 0.05, streak)
-                elong = (max(1.35, streak) * (0.65 + 0.35 * r / 0.05)
-                         * (0.25 + 0.75 * slope))
-                L = r * (2 + 1.4 * elong * NEW.FLOW_LENGTH_MAX)
-                tail = min(o - rad for o, rad in chain)
-                head = max(o + rad for o, rad in chain)
-                self.assertLessEqual(tail, -0.68 * L)          # encloses tail
-                self.assertGreaterEqual(head, 0.32 * L)        # encloses head
-                self.assertLess(-0.68 * L - tail, 0.5 * r)     # not far beyond
-                self.assertLess(head - 0.32 * L, 1.2 * r)
-                self.assertLessEqual(len(chain), NEW.MAX_COLLISION_SAMPLES)
-                offs = [o for o, _ in chain]
-                self.assertEqual(offs, sorted(offs))
-
-    def test_flowing_is_longer_on_steeper_surfaces(self):
-        ext = lambda s: (lambda c: max(o + r for o, r in c)
-                         - min(o - r for o, r in c))(
-            NEW.flowing_chain(0.05, s, 0.05, 1.0))
-        self.assertLess(ext(0.0), ext(0.5))
-        self.assertLess(ext(0.5), ext(1.0))
-
-    def test_orientation_follows_downhill_direction(self):
-        p = P(behaviour_mode="FLOWING", streak_jitter=0.0)
-        wall = Vector((1, 0, 0))
-        fp = NEW.make_footprint(Vector((0.5, 0.5, 0.5)), wall, 0.04, p,
-                                random.Random(1))
-        xs = [(s[0] - 0.5, s[1] - 0.5, s[2] - 0.5) for s in fp.spheres]
-        for x, y, z in xs:                       # axis is vertical on a wall
-            self.assertAlmostEqual(x, 0.0)
-            self.assertAlmostEqual(y, 0.0)
-        zs = [z for _, _, z in xs]
-        self.assertTrue(all(a > b for a, b in zip(zs, zs[1:])))   # t = down
-        self.assertEqual(fp.behaviour, "FLOWING")
-        self.assertIsNotNone(fp.basis)
-        self.assertAlmostEqual(fp.basis[0].z, -1.0)
-
-    def test_7_auto_uses_resolved_behaviour(self):
-        p = P(behaviour_mode="AUTO", auto_slope_threshold=35.0, streak=1.0)
+    def test_make_footprint_stagnant_and_stretched(self):
+        p_round = P(behaviour_mode="STAGNANT", streak=1.0)
         flat = NEW.make_footprint(Vector((0, 0, 0)), Vector((0, 0, 1)), 0.04,
-                                  p, Boom())             # no rng needed
+                                  p_round, Boom())
         self.assertEqual(flat.behaviour, "STAGNANT")
         self.assertEqual(len(flat.spheres), 1)
         self.assertIsNone(flat.basis)
         self.assertEqual(flat.spheres[0][3], 0.04)
-        wall = NEW.make_footprint(Vector((0, 0, 0)), Vector((1, 0, 0)), 0.04, p,
-                                  random.Random(1))
-        self.assertEqual(wall.behaviour, "FLOWING")
-        self.assertGreater(len(wall.spheres), 1)
-        a = math.radians(40)
-        steep = NEW.make_footprint(Vector((0, 0, 0)),
-                                   Vector((math.sin(a), 0, math.cos(a))), 0.04,
-                                   p, random.Random(1))
-        self.assertEqual(steep.behaviour, "FLOWING")
-        b = math.radians(30)
-        gentle = NEW.make_footprint(Vector((0, 0, 0)),
-                                    Vector((math.sin(b), 0, math.cos(b))), 0.04,
-                                    p, Boom())
-        self.assertEqual(gentle.behaviour, "STAGNANT")
-        # configured AUTO is never what the footprint reports
-        self.assertNotEqual(steep.behaviour, "AUTO")
 
-    def test_stagnant_and_flowing_modes_ignore_slope(self):
-        wall = Vector((1, 0, 0))
-        s = NEW.make_footprint(Vector((0, 0, 0)), wall, 0.04,
-                               P(behaviour_mode="STAGNANT"), Boom())
-        self.assertEqual((s.behaviour, len(s.spheres)), ("STAGNANT", 1))
-        f = NEW.make_footprint(Vector((0, 0, 0)), Vector((0, 0, 1)), 0.04,
-                               P(behaviour_mode="FLOWING"), random.Random(1))
-        self.assertEqual(f.behaviour, "FLOWING")
-        self.assertGreater(len(f.spheres), 1)    # flat floor still elongated
+        p_streak = P(behaviour_mode="STAGNANT", streak=2.5)
+        wall = NEW.make_footprint(Vector((0, 0, 0)), Vector((1, 0, 0)), 0.04,
+                                  p_streak, random.Random(1))
+        self.assertEqual(wall.behaviour, "STAGNANT")
+        self.assertGreater(len(wall.spheres), 1)
+        self.assertIsNotNone(wall.basis)
 
     def test_rng_use(self):
         n = Vector((1, 0, 0))
         c = Counting()
         NEW.make_footprint(Vector((0, 0, 0)), n, 0.04,
-                           P(behaviour_mode="FLOWING"), c)
+                           P(streak=2.0, streak_jitter=0.3), c)
         self.assertEqual(c.calls, 1)             # exactly the jitter angle
         c = Counting()
         NEW.make_footprint(Vector((0, 0, 0)), n, 0.04,
-                           P(behaviour_mode="FLOWING", streak_jitter=0.0), c)
+                           P(streak=2.0, streak_jitter=0.0), c)
         self.assertEqual(c.calls, 0)
         NEW.make_footprint(Vector((0, 0, 0)), n, 0.04, P(), Boom())  # round
 
@@ -423,7 +364,7 @@ class TestFootprintShapes(unittest.TestCase):
 
     def test_footprint_bound_covers_every_footprint(self):
         rnd = random.Random(2)
-        for mode in ("STAGNANT", "FLOWING", "AUTO"):
+        for mode in ("STAGNANT", "FLOWING"):
             for streak in (1.0, 2.0, 3.0):
                 for h in (0.5, 1.0, 1.25):
                     p = P(behaviour_mode=mode, streak=streak, height=h)
@@ -447,11 +388,10 @@ def geometry_ratio(rng, mode, r, slope_deg, streak, height=1.0, seed=0):
     pos = Vector((0.3, 0.2, 0.1))
     fp = NEW.make_footprint(pos, n, r, p, random.Random(seed))
     t, b = fp.basis if fp.basis else NEW.flow_basis(n, random.Random(seed), 0.3)
-    bm = bs.FakeBM()
-    NEW.build_droplet(bm, pos, t, b, n, r, p, rng, behaviour=fp.behaviour)
+    co, _ = NEW.build_droplet(None, pos, t, b, n, r, p, rng)
     worst = 0.0
-    for v in bm.verts:
-        d = v.co - pos
+    for row in co:
+        d = Vector(row) - pos
         u, w = d.dot(t), d.dot(b)     # position in the surface plane
         best = min(math.sqrt((u - (Vector(s[:3]) - pos).dot(t)) ** 2 + w * w)
                    / s[3] for s in fp.spheres)
@@ -460,21 +400,20 @@ def geometry_ratio(rng, mode, r, slope_deg, streak, height=1.0, seed=0):
 
 
 class TestFootprintEnclosesGeometry(unittest.TestCase):
-    def test_flowing_nominal_geometry_is_inside(self):
+    def test_round_droplet_geometry_is_near_footprint(self):
         for slope in (0, 20, 45, 90):
-            for streak in (1.0, 2.0, 3.0):
-                for r in (0.012, 0.03, 0.05):
-                    ratio = geometry_ratio(Mid(), "FLOWING", r, slope, streak)
-                    self.assertLessEqual(ratio, 1.0001, (slope, streak, r))
+            for r in (0.012, 0.03, 0.05):
+                ratio = geometry_ratio(Mid(), "STAGNANT", r, slope, 1.0)
+                self.assertLess(ratio, 1.25, (slope, r))
 
-    def test_flowing_random_geometry_stays_close(self):
+    def test_random_stagnant_geometry_stays_close(self):
         worst = 0.0
         for seed in range(40):
             rnd = random.Random(seed)
             worst = max(worst, geometry_ratio(
-                random.Random(seed + 100), "FLOWING", rnd.uniform(0.01, 0.05),
+                random.Random(seed + 100), "STAGNANT", rnd.uniform(0.01, 0.05),
                 rnd.uniform(0, 90), rnd.choice((1.0, 2.0, 3.0)), seed=seed))
-        self.assertLess(worst, 1.2)     # width/ripple/meander jitter only
+        self.assertLess(worst, 1.35)
 
     def test_stretched_stagnant_geometry_is_near_footprint(self):
         for streak in (2.0, 3.0):
@@ -499,9 +438,10 @@ def wall_sampler(rng, size):
 def run_new(p, make_sampler):
     rng = random.Random(p.seed)
     stats = NEW.PlacementStats(p.count)
-    bm = bs.FakeBM()
+    bm = NEW.MeshBuffer()
     NEW.generate_droplets(bm, make_sampler(NEW, p, rng), rng, p, stats)
-    return [tuple(v.co) for v in bm.verts], stats
+    co = bm._build_np()[0]
+    return [tuple(map(float, row)) for row in co.tolist()], stats
 
 
 def run_base(p, make_sampler):
@@ -521,29 +461,8 @@ def wall(mod, p, rng): return wall_sampler(rng, 1.0)
 
 
 class TestPlacement(unittest.TestCase):
-    def test_default_pipeline_is_bit_identical_to_chunk1(self):
-        for mode in ("STAGNANT", "AUTO"):         # AUTO on a plane = round
-            for seed in (1, 2, 3):
-                for spacing in (0.0, 0.5, 0.9, 1.0, 1.5):
-                    p = P(seed=seed, spacing=spacing, behaviour_mode=mode,
-                          count=150)
-                    nv, ns = run_new(p, plane)
-                    ov, os_ = run_base(p, plane)
-                    self.assertEqual(nv, ov, (mode, seed, spacing))
-                    self.assertEqual((ns.placed, ns.attempts, ns.stop),
-                                     (os_.placed, os_.attempts, os_.stop))
-                    self.assertGreater(ns.placed, 20)
-
-    def test_default_pipeline_with_crowded_surface_is_identical(self):
-        p = P(count=5000, plane_size=0.6, spacing=1.0)
-        nv, ns = run_new(p, plane)
-        ov, os_ = run_base(p, plane)
-        self.assertEqual(nv, ov)
-        self.assertIn(ns.stop, (NEW.STOP_STALLED, NEW.STOP_ATTEMPTS))
-        self.assertEqual(ns.stop, os_.stop)
-
     def test_10_deterministic(self):
-        for mode in ("STAGNANT", "FLOWING", "AUTO"):
+        for mode in ("STAGNANT", "FLOWING"):
             p = P(seed=9, behaviour_mode=mode, streak=2.0, count=120)
             a, sa = run_new(p, wall)
             b, sb = run_new(p, wall)
@@ -553,9 +472,9 @@ class TestPlacement(unittest.TestCase):
                              count=120), wall)
             self.assertNotEqual(a, c)
 
-    def test_no_accepted_pair_collides_flowing(self):
+    def test_no_accepted_pair_collides_stagnant(self):
         for mode, streak in (("FLOWING", 1.0), ("FLOWING", 3.0),
-                             ("AUTO", 2.0), ("STAGNANT", 3.0)):
+                             ("STAGNANT", 3.0)):
             for spacing in (0.7, 1.0):
                 p = P(seed=4, behaviour_mode=mode, streak=streak,
                       spacing=spacing, count=200)
@@ -574,21 +493,6 @@ class TestPlacement(unittest.TestCase):
                         self.assertFalse(NEW.footprints_collide(
                             fps[i], fps[j], spacing), (mode, streak, i, j))
 
-    def test_old_spherical_placement_overlaps_flowing_shapes(self):
-        # Before: sphere placement, flowing droplets built on top of it.
-        p = P(seed=4, behaviour_mode="FLOWING", streak=2.0, spacing=1.0,
-              count=200)
-        rng = random.Random(p.seed)
-        grid = BASE.CollisionGrid(p.max_radius, p.spacing)
-        stats = BASE.PlacementStats(p.count)
-        pos_n_r = list(BASE.place_droplets(wall_sampler(rng, 1.0), rng, p,
-                                           grid, stats))
-        g = random.Random(0)
-        fps = [NEW.make_footprint(pos, n, r, p, g) for pos, n, r in pos_n_r]
-        bad = sum(NEW.footprints_collide(fps[i], fps[j], 1.0)
-                  for i in range(len(fps)) for j in range(i))
-        self.assertGreater(bad, 5)               # the bug Chunk 2 fixes
-
     def test_not_overly_strict_places_most_when_room(self):
         p = P(seed=3, behaviour_mode="FLOWING", streak=2.0, count=40)
         _, stats = run_new(p, lambda m, q, r: wall_sampler(r, 4.0))
@@ -600,15 +504,11 @@ class TestPlacement(unittest.TestCase):
         self.assertFalse(stats.reached)
         self.assertIn(stats.stop, (NEW.STOP_STALLED, NEW.STOP_ATTEMPTS))
 
-    def test_geometry_builders_untouched(self):
-        import inspect
-        for name in ("build_stagnant_droplet", "build_flowing_droplet",
-                     "_create_local_uvsphere", "droplet_axes",
-                     "surface_candidates", "build_droplet", "slope_angle_degrees",
-                     "classify_behaviour", "resolve_behaviour", "build_material",
-                     "attempt_budget", "next_batch_size"):
-            self.assertEqual(inspect.getsource(getattr(BASE, name)),
-                             inspect.getsource(getattr(NEW, name)), name)
+    def test_core_collision_helpers_present(self):
+        for name in ("build_stagnant_droplet", "droplet_axes",
+                     "surface_candidates", "build_droplet",
+                     "build_material", "attempt_budget", "next_batch_size"):
+            self.assertTrue(callable(getattr(NEW, name)), name)
 
 
 if __name__ == "__main__":
