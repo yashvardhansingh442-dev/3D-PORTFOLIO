@@ -13,7 +13,8 @@ from blender_stubs import Vector
 import surface_fakes as sf
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-NEW = bs.load(os.path.join(HERE, "droplet_generator.py"), "dg_c3_new")
+ROOT = os.path.dirname(HERE)
+NEW = bs.load(os.path.join(ROOT, "main-file", "droplet_generator.py"), "dg_c3_new")
 SS = NEW.SurfaceSampler
 
 

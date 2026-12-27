@@ -2,6 +2,7 @@
 contains every lateral geometry point.  Legacy round droplet: lambda_max = 1.12*1.175 = 1.316."""
 import math, os, sys
 sys.path.insert(0, os.path.dirname(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "validation"))
 from enclosure_audit import NEW, P, Vector, bs, normal
 from stag_corners import Fixed, grid as stag_grid
 import numpy as np

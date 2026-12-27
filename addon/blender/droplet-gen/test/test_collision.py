@@ -13,8 +13,9 @@ import blender_stubs as bs
 from blender_stubs import Vector
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-NEW = bs.load(os.path.join(HERE, "droplet_generator.py"), "dg_c2_new")
-BASE = bs.load(os.path.join(HERE, "droplet_generator.chunk1.py"), "dg_c2_base")
+ROOT = os.path.dirname(HERE)
+NEW = bs.load(os.path.join(ROOT, "main-file", "droplet_generator.py"), "dg_c2_new")
+BASE = bs.load(os.path.join(ROOT, "archive", "droplet_generator.chunk1.py"), "dg_c2_base")
 
 
 class P:

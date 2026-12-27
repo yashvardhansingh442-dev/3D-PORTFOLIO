@@ -171,16 +171,18 @@ The `Calculated Count` and the three `diag_*` properties are internal or read-on
 
 ```
 droplet-gen/
-├── droplet_generator.py     # the add-on (single file)
-├── tests/                   # unit and integration tests
+├── main-file/
+│   └── droplet_generator.py # the add-on (single file)
+├── test/                    # unit and integration tests
 ├── stubs/                   # lightweight bpy / bmesh / mathutils stand-ins
 ├── validation/              # audits and adversarial checks
 ├── flow/                    # footprint corner-case scans
 ├── patches/                 # development diffs
 ├── archive/                 # earlier versions
-├── docs/                    # README images, PARAMETERS.md, DEVELOPER.md
-├── README.md
-└── LICENSE
+├── assests/                 # README images
+├── PARAMETERS.md
+├── DEVELOPER.md
+└── README.md
 ```
 
 ## Testing
@@ -189,7 +191,7 @@ Most of the logic (sampling, collision grid, placement, shapes, animation planni
 
 ```bash
 pip install pytest numpy
-pytest tests/
+pytest test/
 ```
 
 Scripts that check materials or the UI inside a real Blender session need Blender itself.

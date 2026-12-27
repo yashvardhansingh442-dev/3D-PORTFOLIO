@@ -1,5 +1,7 @@
-import sys
-sys.path.insert(0, "/home/claude/stubs"); sys.path.insert(0, "/home/claude")
+import os, sys
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(_ROOT, "stubs"))
+sys.path.insert(0, os.path.join(_ROOT, "main-file"))
 import droplet_generator as dg
 
 NAMES = ['Attribute','Position','Frame','Vector','Value','Geometry','X','Y','Z','Normal']

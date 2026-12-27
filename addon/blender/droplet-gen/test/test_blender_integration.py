@@ -12,8 +12,8 @@ import bpy
 from mathutils import Euler, Vector
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(HERE))
-MAIN_DIR = os.path.join(ROOT, "main file")
+ROOT = os.path.dirname(HERE)
+MAIN_DIR = os.path.join(ROOT, "main-file")
 if MAIN_DIR not in sys.path:
     sys.path.insert(0, MAIN_DIR)
 

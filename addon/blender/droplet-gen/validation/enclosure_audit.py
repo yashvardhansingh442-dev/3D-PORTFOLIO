@@ -3,11 +3,11 @@ ratio = min over footprint spheres of dist(point, centre)/radius.  <=1 => inside
 lateral: distance in the (t,b) surface plane only (what test_collision.py does)
 full3d : true 3D Euclidean distance."""
 import itertools, math, os, random, sys
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "stubs"))
 import blender_stubs as bs
 from blender_stubs import Vector
-HERE = os.path.join(os.path.dirname(__file__), "..")
-NEW = bs.load(os.path.join(HERE, "droplet_generator.py"), "dg_audit")
+NEW = bs.load(os.path.join(ROOT, "main-file", "droplet_generator.py"), "dg_audit")
 
 class P:
     def __init__(self, **kw):

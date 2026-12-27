@@ -16,8 +16,10 @@ import types
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(ROOT, "stubs"))
+sys.path.insert(0, os.path.join(ROOT, "main-file"))
 sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.dirname(HERE))
 
 import blender_stubs  # noqa: E402
 
@@ -137,7 +139,7 @@ def legacy_fixed_pool(props):
 
 
 def source_hash(name):
-    path = os.path.join(os.path.dirname(HERE), "droplet_generator.py")
+    path = os.path.join(os.path.dirname(HERE), "main-file", "droplet_generator.py")
     with open(path, encoding="utf-8") as f:
         src = f.read()
     for node in ast.parse(src).body:

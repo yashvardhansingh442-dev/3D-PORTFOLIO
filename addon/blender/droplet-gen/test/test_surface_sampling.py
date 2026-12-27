@@ -26,7 +26,7 @@ import bpy
 import numpy as np
 from mathutils import Euler, Matrix, Vector
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "main file"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "main-file"))
 import droplet_generator as dg  # noqa: E402
 
 N = 80000

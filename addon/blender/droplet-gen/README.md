@@ -32,7 +32,7 @@ Use it for cold drink bottles, rainy windows, morning dew, steamy mirrors, wet c
 
 ### Install
 
-1. Download [`droplet_generator.py`](main%20file/droplet_generator.py) (or grab a packaged build from **[GitHub Releases](https://github.com/yashvardhansingh442-dev/3D-PORTFOLIO/releases/latest)**).
+1. Download [`droplet_generator.py`](main-file/droplet_generator.py) (or grab a packaged build from **[GitHub Releases](https://github.com/yashvardhansingh442-dev/3D-PORTFOLIO/releases/latest)**).
 2. In Blender, go to **Edit → Preferences → Add-ons → Install…** and choose the file.
 3. Tick the box next to **Add Mesh: Droplet Generator**.
 

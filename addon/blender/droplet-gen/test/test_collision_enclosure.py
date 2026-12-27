@@ -33,7 +33,8 @@ import blender_stubs as bs
 from blender_stubs import Vector
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-NEW = bs.load(os.path.join(HERE, "droplet_generator.py"), "dg_c21_new")
+ROOT = os.path.dirname(HERE)
+NEW = bs.load(os.path.join(ROOT, "main-file", "droplet_generator.py"), "dg_c21_new")
 
 # Legacy round stagnant droplet: the builder scales each axis by up to 1.12 and
 # modulates the radius by up to 1 + 0.09 + 0.05 + 0.035 (amp1 + amp2 + amp3) at

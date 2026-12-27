@@ -1,5 +1,6 @@
 import itertools, math, os, random, sys
 sys.path.insert(0, os.path.dirname(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "validation"))
 from enclosure_audit import NEW, P, Vector, bs, normal
 
 class Fixed:

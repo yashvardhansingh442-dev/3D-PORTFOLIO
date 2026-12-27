@@ -14,14 +14,15 @@ import types
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
 
 
 # ---------------------------------------------------------------- stubs
 import blender_stubs as bs
 from blender_stubs import Vector
 
-NEW = bs.load(os.path.join(HERE, "droplet_generator.py"), "dg_c1_new")
-OLD = bs.load(os.path.join(HERE, "droplet_generator.orig.py"), "dg_c1_old")
+NEW = bs.load(os.path.join(ROOT, "main-file", "droplet_generator.py"), "dg_c1_new")
+OLD = bs.load(os.path.join(ROOT, "archive", "droplet_generator.orig.py"), "dg_c1_old")
 
 
 def f32(vals):

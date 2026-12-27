@@ -4,7 +4,7 @@ Run with a Python that has the `bpy` module (pip install bpy==4.5.0 on Python 3.
 Expects droplet_generator.py next to this file (edit the sys.path line if not).
 """
 import sys, math, random, itertools
-sys.path.insert(0, __import__('os').path.join(__import__('os').path.dirname(__import__('os').path.dirname(__import__('os').path.dirname(__import__('os').path.abspath(__file__)))), "main file"))
+sys.path.insert(0, __import__('os').path.join(__import__('os').path.dirname(__import__('os').path.dirname(__import__('os').path.abspath(__file__))), "main-file"))
 import bpy
 from mathutils import Vector
 import droplet_generator as dg

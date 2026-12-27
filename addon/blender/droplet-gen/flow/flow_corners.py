@@ -4,6 +4,7 @@ using the builder's own formulas vectorised in numpy (validated vs the real buil
 import itertools, math, os, sys, random
 import numpy as np
 sys.path.insert(0, os.path.dirname(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "validation"))
 from enclosure_audit import NEW, P, Vector, bs, normal
 
 def axes(rings, segs):

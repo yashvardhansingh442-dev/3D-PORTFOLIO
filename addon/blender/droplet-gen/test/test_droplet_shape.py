@@ -14,7 +14,7 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-for sub in ("stubs", "validation", "main file"):
+for sub in ("stubs", "validation", "main-file"):
     p = os.path.join(ROOT, sub)
     if p not in sys.path:
         sys.path.insert(0, p)
@@ -22,7 +22,7 @@ for sub in ("stubs", "validation", "main file"):
 import _stubs as S  # noqa: E402
 import blender_stubs as bs  # noqa: E402
 
-mod = bs.load(os.path.join(ROOT, "main file", "droplet_generator.py"), "dg_shape_test")
+mod = bs.load(os.path.join(ROOT, "main-file", "droplet_generator.py"), "dg_shape_test")
 
 
 def generate(active_object=None, **over):

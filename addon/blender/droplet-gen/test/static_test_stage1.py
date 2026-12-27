@@ -1,5 +1,7 @@
-import sys, types, random, math
-sys.path.insert(0, "/home/claude/stubs"); sys.path.insert(0, "/home/claude")
+import os, sys, types, random, math
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(_ROOT, "stubs"))
+sys.path.insert(0, os.path.join(_ROOT, "main-file"))
 import numpy as np
 import droplet_generator as dg
 

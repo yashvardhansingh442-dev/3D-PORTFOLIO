@@ -14,7 +14,8 @@ import surface_fakes as sf
 import animation_fakes as af
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-NEW = bs.load(os.path.join(HERE, "droplet_generator.py"), "dg_cf_new")
+ROOT = os.path.dirname(HERE)
+NEW = bs.load(os.path.join(ROOT, "main-file", "droplet_generator.py"), "dg_cf_new")
 
 
 def uv_sphere(R=0.6, nu=16, nv=8):
