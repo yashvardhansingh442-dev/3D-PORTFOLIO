@@ -43,14 +43,14 @@ A mechanical engineering student's 3D lab: finished product renders and planetar
 <a href="projects/redbull-drink/"><code>Open case file →</code></a>
 </td>
 <td width="50%" valign="top">
-<a href="projects/exo-planet/render/"><img src="docs/images/exo-card.jpg" alt="EXO: procedural exoplanet"></a>
+<a href="projects/exo-planet/"><img src="docs/images/exo-card.jpg" alt="EXO: procedural exoplanet"></a>
 <br><br>
 <b>02 / EXO — Procedural Exoplanet</b><br>
 <sub>Procedural shading · 2160 × 3840 (9:16) · Cycles GPU</sub>
 <br><br>
 <sub>Rust-and-salt strata, cloud shell, and Voronoi star field built from shader nodes with zero image textures.</sub>
 <br><br>
-<a href="projects/exo-planet/render/"><code>Open case file →</code></a>
+<a href="projects/exo-planet/"><code>Open case file →</code></a>
 </td>
 </tr>
 </table>
@@ -58,7 +58,7 @@ A mechanical engineering student's 3D lab: finished product renders and planetar
 | # | Case File | Focus | Resolution / Target | Status |
 |---|---|---|---|---|
 | `01` | [**redbull-drink**](projects/redbull-drink/) | Refractive ice, anisotropic metal, condensation | `3840 × 2160` · Cycles | Complete |
-| `02` | [**exo-planet**](projects/exo-planet/render/) | Layered Noise, Layer Weight rim, 250 mm framing | `2160 × 3840` · Cycles | Complete |
+| `02` | [**exo-planet**](projects/exo-planet/) | Layered Noise, Layer Weight rim, 250 mm framing | `2160 × 3840` · Cycles | Complete |
 | `03` | [**droplet-generator**](projects/droplet-generator/) | Collision-aware procedural water &amp; rain trails | Blender `5.2` Add-on | In progress |
 
 ---
@@ -71,13 +71,13 @@ A mechanical engineering student's 3D lab: finished product renders and planetar
 
 </div>
 
-[**Droplet Generator**](addon/blender/) (`v1.4.1`) is a procedural Blender add-on that scatters collision-aware water layers over any mesh without altering the base object.
+[**Droplet Generator**](addon/blender/) (`v1.4.8`) is a procedural Blender add-on that scatters collision-aware water layers over any mesh without altering the base object.
 
 ### Layer Architecture
 
 | Node | Layer | Behaviour | Reference |
 |---|---|---|---|
-| `01` | **Surface Droplets** | Area-weighted triangle sampling with spatial collision grid &amp; clustering | [`droplet_generator.py`](addon/blender/droplet-gen/main%20file/droplet_generator.py) |
+| `01` | **Surface Droplets** | Area-weighted triangle sampling with spatial collision grid &amp; clustering | [`droplet_generator.py`](addon/blender/droplet-gen/main-file/droplet_generator.py) |
 | `02` | **Microdroplets** | High-density fine mist filling gaps between primary beads | [`PARAMETERS.md`](addon/blender/droplet-gen/PARAMETERS.md) |
 | `03` | **Flowing Trails** | Gravity-driven paths with trail beads, wet maps, and bead merging | [`DEVELOPER.md`](addon/blender/droplet-gen/DEVELOPER.md) |
 | `04` | **Cold Haze** | Frosted condensation layer wiped clean along flowing droplet paths | [`addon/blender/droplet-gen/`](addon/blender/droplet-gen/README.md) |
