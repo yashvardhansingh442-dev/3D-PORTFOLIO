@@ -4,7 +4,7 @@
 <p align="center"><b>Procedural water droplets and condensation for Blender.</b></p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-1.4.7-blue">
+  <img alt="version" src="https://img.shields.io/badge/version-1.4.8-blue">
   <img alt="Blender" src="https://img.shields.io/badge/Blender-5.2%20tested-orange">
   <img alt="Python" src="https://img.shields.io/badge/Python-add--on-3776AB">
   <img alt="Geometry Nodes" src="https://img.shields.io/badge/Geometry%20Nodes-animation-4c9a2a">
@@ -32,9 +32,14 @@ Use it for cold drink bottles, rainy windows, morning dew, steamy mirrors, wet c
 
 ### Install
 
-1. Download [`droplet_generator.py`](main-file/droplet_generator.py) (or grab a packaged build from **[GitHub Releases](https://github.com/yashvardhansingh442-dev/3D-PORTFOLIO/releases/latest)**).
-2. In Blender, go to **Edit → Preferences → Add-ons → Install…** and choose the file.
-3. Tick the box next to **Add Mesh: Droplet Generator**.
+Requires **Blender 4.0** or later (declared minimum: Blender 4.0; tested on **Blender 5.2 LTS** only).
+
+1. Open the **[v1.4.8 release page](https://github.com/yashvardhansingh442-dev/3D-PORTFOLIO/releases/tag/droplet-gen-v1.4.8)** and download `droplet_generator.py` from **Assets** (not "Source code (zip)").
+2. In Blender, go to **Edit → Preferences → Add-ons**, open the drop-down menu at the top right, and choose **Install from Disk**.
+3. Select the downloaded `droplet_generator.py` file and make sure **Droplet Generator** is enabled.
+4. In the 3D Viewport press **N**, open the **Droplets** tab, select a mesh, and click **Generate Droplets**.
+
+**Upgrading from an older version:** disable and remove the old version in **Edit → Preferences → Add-ons**, restart Blender, then install the new `droplet_generator.py`.
 
 ### Make your first droplets
 
@@ -222,15 +227,16 @@ You can make droplets appear over time, like condensation forming on a cold surf
 
 ### Compatibility
 
-- **Tested:** Blender 5.2.0 LTS (Windows).
+- **Tested:** Blender 5.2 LTS only.
 - **Declared minimum:** Blender 4.0. Versions 4.0 – 5.1 have not been tested yet (Cold Haze and Base Moisture require Blender 4.0+ `NodeTree.interface`).
 - Works with Cycles and EEVEE. No extra software is needed.
+- Operating systems tested: _add yours here_.
 
-### Limitations & Performance
+### Limitations
 
 - Very large or very dense surfaces hit the droplet caps. Raise them if you need more.
 - Animation and flow timing are fixed when you generate, so generate again after changing them.
-- Measured in Blender 5.2.0 LTS background mode up to 10,000 droplets (with surface conformity enabled): `~1.9 s` for 1,000 droplets, `~7.1 s` for 3,000 droplets, and `~22.6 s` for 10,000 droplets (`~8.7 ms/frame` Geometry Nodes playback). See [PERFORMANCE_REPORT.md](validation/benchmarks/PERFORMANCE_REPORT.md) for full details.
+- Performance on very complex meshes and heavy scenes hasn't been measured yet. If you try it, please tell us how it went.
 
 Found a bug? See [how to report one](DEVELOPER.md#reporting-a-bug).
 
@@ -242,7 +248,7 @@ For people who want to script the add-on, understand how it works or contribute:
 
 - **[Developer guide](DEVELOPER.md):** Python scripting, internals, repository layout, testing and contributing.
 - **[Settings reference](PARAMETERS.md):** every setting with its default and range.
-- **[Performance report](validation/benchmarks/PERFORMANCE_REPORT.md):** Blender 5.2.0 LTS workload benchmarks and memory audit.
+- **[v1.4.8 release notes](RELEASE_NOTES_v1.4.8.md):** changes, install steps, and known limitations.
 
 ## License
 
