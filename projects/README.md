@@ -73,11 +73,11 @@ Eroded iron-oxide strata, salt-ice ridges, a `1.004×` cloud shell, and a Vorono
 
 <br>
 
-[**Open Plate 02 Case File →**](exo-planet/render/)
+[**Open Plate 02 Case File →**](exo-planet/)
 
 </td>
 <td width="54%" valign="top">
-<a href="exo-planet/render/"><img src="../docs/images/exo-card.jpg" alt="Plate 02 — EXO: Rust & Salt Orbit"></a>
+<a href="exo-planet/"><img src="../docs/images/exo-card.jpg" alt="Plate 02 — EXO: Rust & Salt Orbit"></a>
 </td>
 </tr>
 </table>
@@ -88,7 +88,7 @@ Eroded iron-oxide strata, salt-ice ridges, a `1.004×` cloud shell, and a Vorono
 
 <a href="droplet-generator/"><img src="../docs/images/plate-03-dew.svg" alt="Plate 03 — Generative Condensation Study"></a>
 
-> **Medium:** `bpy` Generative Instrument (`v1.4.1`) &nbsp;·&nbsp; **Status:** `In Studio` &nbsp;·&nbsp; [**Open Plate 03 Study →**](droplet-generator/)
+> **Medium:** `bpy` Generative Instrument (`v1.4.8`) &nbsp;·&nbsp; **Status:** `In Studio` &nbsp;·&nbsp; [**Open Plate 03 Study →**](droplet-generator/)
 
 Translating physical condensation into a reusable sculptural brush—area-weighted triangle sampling, spatial collision avoidance, micro-mist scatter, and gravity-driven flow trails that wipe cold haze clean.
 
@@ -99,7 +99,7 @@ Translating physical condensation into a reusable sculptural brush—area-weight
 | Plate | Folder | Discipline &amp; Focus | Target | State |
 |---|---|---|---|---|
 | `01` | [**redbull-drink**](redbull-drink/) | Still life · Refractive ice, condensation, split key | `3840 × 2160` | Exhibited |
-| `02` | [**exo-planet**](exo-planet/render/) | Procedural world · Orbital strata, cloud shell, rim light | `2160 × 3840` | Exhibited |
+| `02` | [**exo-planet**](exo-planet/) | Procedural world · Orbital strata, cloud shell, rim light | `2160 × 3840` | Exhibited |
 | `03` | [**droplet-generator**](droplet-generator/) | Generative medium · Collision-aware water &amp; frost haze | `bpy` Add-on | In Studio |
 
 <details>
