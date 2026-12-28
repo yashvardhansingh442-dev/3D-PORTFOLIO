@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Droplet Generator",
     "author": "AVU",
-    "version": (1, 4, 7),
+    "version": (1, 4, 8),
     "blender": (4, 0, 0),
     "location": "View3D > Sidebar (N) > Droplets",
     "description": "Scatter realistic water droplets over a mesh surface",
@@ -5137,11 +5137,10 @@ def remove_droplets(host=None, keep=()):
     """Remove generated Droplets / Droplets_Flow objects for `host` (or the
     fallback plane when `host` is None), except any object in `keep`.
     Returns the number of removed objects."""
-    keep_ids = {id(o) for o in keep}
     host_name = host.name if host is not None else None
     n = 0
     for o in list(bpy.data.objects):
-        if not o.get("is_droplets_object") or id(o) in keep_ids:
+        if not o.get("is_droplets_object") or o in keep:
             continue
         src = o.get("droplet_source")
         if host_name is not None:

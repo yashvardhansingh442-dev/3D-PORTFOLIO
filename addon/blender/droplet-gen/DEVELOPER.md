@@ -180,6 +180,8 @@ droplet-gen/
 ├── patches/                 # development diffs
 ├── archive/                 # earlier versions
 ├── assests/                 # README images
+├── pytest.ini               # test discovery settings
+├── RELEASE_NOTES_v1.4.8.md
 ├── PARAMETERS.md
 ├── DEVELOPER.md
 └── README.md
@@ -204,7 +206,7 @@ Bug reports, ideas and pull requests are welcome.
 
 Open an issue with:
 - Blender version, operating system and render engine
-- Droplet Generator version (1.4.7)
+- Droplet Generator version (1.4.8)
 - Steps to reproduce, the **Seed**, and the settings used (a screenshot of the panel works)
 - The target mesh type and approximate size, if relevant
 - A render or screenshot of the problem
