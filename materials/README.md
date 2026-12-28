@@ -55,7 +55,7 @@ Every physically plausible surface in this archive is authored as a four-layer o
 
 ## 03 · Physical Constants &amp; Calibration Matrix
 
-Reference values calibrated across [`redbull-drink`](../projects/redbull-drink/), [`exo-planet`](../projects/exo-planet/render/), and [`droplet-generator`](../addon/blender/droplet-gen/README.md):
+Reference values calibrated across [`redbull-drink`](../projects/redbull-drink/), [`exo-planet`](../projects/exo-planet/), and [`droplet-generator`](../addon/blender/droplet-gen/README.md):
 
 | Material | Shader | IOR / F0 | Roughness | Visual Behavior |
 |---|---|---|---|---|

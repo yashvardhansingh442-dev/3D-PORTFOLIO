@@ -569,7 +569,7 @@ def _resolve_module_path(path):
         return path
     base = os.path.basename(path)
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    for sub in ("main file", "archive"):
+    for sub in ("main-file", "archive"):
         candidate = os.path.join(root, sub, base)
         if os.path.exists(candidate):
             return candidate
