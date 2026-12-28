@@ -2,7 +2,7 @@ bl_info = {
     "name": "Droplet Generator",
     "author": "AVU",
     "version": (1, 4, 7),
-    "blender": (3, 0, 0),
+    "blender": (4, 0, 0),
     "location": "View3D > Sidebar (N) > Droplets",
     "description": "Scatter realistic water droplets over a mesh surface",
     "category": "Add Mesh",
@@ -5130,8 +5130,31 @@ def _warn_if_target_changed(op, obj, before):
 
 def _tag_droplets_object(obj, src_obj):
     obj["is_droplets_object"] = True
-    if src_obj is not None:
-        obj["droplet_source"] = src_obj.name
+    obj["droplet_source"] = src_obj.name if src_obj is not None else ""
+
+
+def remove_droplets(host=None, keep=()):
+    """Remove generated Droplets / Droplets_Flow objects for `host` (or the
+    fallback plane when `host` is None), except any object in `keep`.
+    Returns the number of removed objects."""
+    keep_ids = {id(o) for o in keep}
+    host_name = host.name if host is not None else None
+    n = 0
+    for o in list(bpy.data.objects):
+        if not o.get("is_droplets_object") or id(o) in keep_ids:
+            continue
+        src = o.get("droplet_source")
+        if host_name is not None:
+            if src != host_name:
+                continue
+        elif src not in (None, ""):
+            continue
+        me = getattr(o, "data", None)
+        bpy.data.objects.remove(o, do_unlink=True)
+        if me is not None and me.users == 0:
+            bpy.data.meshes.remove(me)
+        n += 1
+    return n
 
 
 def _select_result_keep_source_active(context, obj, src_obj):
@@ -5203,6 +5226,11 @@ def _finish_layers(context, op, p, bm, src_obj, stats, micro, flow=None,
             for buf in (static, fbuf):
                 if buf is not None:
                     buf.free()
+        keep = tuple(o for o in (obj, fobj) if o is not None)
+        remove_droplets(src_obj, keep=keep)
+        _tidy_name(obj, "Droplets")
+        if fobj is not None:
+            _tidy_name(fobj, "Droplets_Flow")
 
     shell = None
     if p.moisture_enable:
@@ -5322,6 +5350,16 @@ def _layer_summary(stats, micro, shell, flow=None, haze=None):
 def _nothing_to_do(p, src_obj, main_count, micro):
     return (main_count == 0 and micro is None
             and not _wants_shell(p, src_obj))
+
+
+_NAV_EVENTS = frozenset({
+    'MIDDLEMOUSE', 'WHEELUPMOUSE', 'WHEELDOWNMOUSE', 'WHEELINMOUSE',
+    'WHEELOUTMOUSE', 'TRACKPADPAN', 'TRACKPADZOOM', 'MOUSEROTATE',
+    'NDOF_MOTION', 'MOUSEMOVE', 'INBETWEEN_MOUSEMOVE',
+    'NUMPAD_0', 'NUMPAD_1', 'NUMPAD_2', 'NUMPAD_3', 'NUMPAD_4',
+    'NUMPAD_5', 'NUMPAD_6', 'NUMPAD_7', 'NUMPAD_8', 'NUMPAD_9',
+    'NUMPAD_PERIOD', 'NUMPAD_PLUS', 'NUMPAD_MINUS',
+})
 
 
 class DROPLETS_OT_generate(bpy.types.Operator):
@@ -5490,6 +5528,8 @@ class DROPLETS_OT_generate(bpy.types.Operator):
                 self._stats.placed + micro_placed)
             if done:
                 return self._finalize(context)
+        if event.type in _NAV_EVENTS:
+            return {'PASS_THROUGH'}
         return {'RUNNING_MODAL'}
 
     def execute(self, context):
@@ -5736,6 +5776,11 @@ def _build_animated_droplets_objects(context, op, p, bm, records, settings,
         for buf in (static, fbuf):
             if buf is not None:
                 buf.free()
+    keep = tuple(o for o in (obj, fobj) if o is not None)
+    remove_droplets(src_obj, keep=keep)
+    _tidy_name(obj, "Droplets")
+    if fobj is not None:
+        _tidy_name(fobj, "Droplets_Flow")
     return obj, fobj, mat, plan
 
 
@@ -5907,6 +5952,8 @@ class DROPLETS_OT_generate_animation(bpy.types.Operator):
             context.window_manager.progress_update(self._stats.placed)
             if done:
                 return self._finalize(context)
+        if event.type in _NAV_EVENTS:
+            return {'PASS_THROUGH'}
         return {'RUNNING_MODAL'}
 
     def execute(self, context):

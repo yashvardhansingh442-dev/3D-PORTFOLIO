@@ -223,7 +223,7 @@ You can make droplets appear over time, like condensation forming on a cold surf
 ### Compatibility
 
 - **Tested:** Blender 5.2.0 LTS (Windows).
-- **Declared minimum:** Blender 3.0. Versions 3.0 – 5.1 have not been tested yet.
+- **Declared minimum:** Blender 4.0. Versions 4.0 – 5.1 have not been tested yet (Cold Haze and Base Moisture require Blender 4.0+ `NodeTree.interface`).
 - Works with Cycles and EEVEE. No extra software is needed.
 
 ### Limitations & Performance

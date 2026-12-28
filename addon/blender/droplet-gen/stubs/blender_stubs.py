@@ -343,22 +343,43 @@ class _Collection(list):
         self.append(o)
 
     def new(self, *a, **k):
-        o = _BlenderObj(name=a[0] if a else "", args=a)
+        base = a[0] if a else ""
+        name = base
+        if base and self.get(name) is not None:
+            idx = 1
+            while self.get(f"{base}.{idx:03d}") is not None:
+                idx += 1
+            name = f"{base}.{idx:03d}"
+        data = a[1] if len(a) > 1 else None
+        o = _BlenderObj(name=name, data=data, args=a)
         o.materials = []
         o.polygons = []
+        o.modifiers = _Collection()
+        o.attributes = types.SimpleNamespace(
+            new=lambda **kw: types.SimpleNamespace(
+                data=types.SimpleNamespace(foreach_set=lambda *a: None)))
         o.users_collection = ()
+        o.users = 0
         o.select_set = lambda state: None
         o.from_pydata = lambda verts, edges, faces: None
         o.update = lambda: None
+        if data is not None and hasattr(data, "users"):
+            data.users += 1
         self.append(o)
         return o
 
     def remove(self, o, **k):
         if o in self:
+            data = getattr(o, "data", None)
+            if data is not None and hasattr(data, "users") and data.users > 0:
+                data.users -= 1
             super().remove(o)
 
-    def get(self, name):
-        return None
+    def get(self, name, default=None):
+        for o in self:
+            if getattr(o, "name", None) == name:
+                return o
+        return default
 
 
 def _closest_point_on_triangle(p, a, b, c):

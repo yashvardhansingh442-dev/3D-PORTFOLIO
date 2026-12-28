@@ -204,7 +204,7 @@ Bug reports, ideas and pull requests are welcome.
 
 Open an issue with:
 - Blender version, operating system and render engine
-- Droplet Generator version (1.4.1)
+- Droplet Generator version (1.4.7)
 - Steps to reproduce, the **Seed**, and the settings used (a screenshot of the panel works)
 - The target mesh type and approximate size, if relevant
 - A render or screenshot of the problem
@@ -212,5 +212,5 @@ Open an issue with:
 ### Submitting changes
 
 1. Fork the repo and create a branch.
-2. Keep changes focused and run `pytest tests/` before opening a pull request.
+2. Keep changes focused and run `pytest test/` before opening a pull request.
 3. Describe what changed and how you checked it, including the Blender version if you tested in Blender.

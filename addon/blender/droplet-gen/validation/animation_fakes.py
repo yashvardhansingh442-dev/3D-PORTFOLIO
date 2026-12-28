@@ -98,7 +98,13 @@ class Coll:
     def remove(self, item, **k):
         if item in self.items:
             self.items.remove(item)
+    def get(self, name, default=None):
+        for item in self.items:
+            if getattr(item, "name", None) == name:
+                return item
+        return default
     def __len__(self): return len(self.items)
+    def __iter__(self): return iter(self.items)
 
 
 class Attr:
