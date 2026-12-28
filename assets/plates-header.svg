@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 520" role="img" aria-label="Exhibition Plates — Swiss Editorial Header">
+  <defs>
+    <pattern id="microDots" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="0.8" fill="#ffffff" fill-opacity="0.14"/>
+    </pattern>
+    <linearGradient id="redCard" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ff3b1d"/>
+      <stop offset="100%" stop-color="#e02e12"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Obsidian Base -->
+  <rect width="1600" height="520" fill="#050507"/>
+  <rect x="0" y="0" width="940" height="520" fill="url(#microDots)"/>
+
+  <!-- Swiss Grid Hairlines -->
+  <g stroke="#ffffff" stroke-opacity="0.09" stroke-width="1">
+    <line x1="56" y1="0" x2="56" y2="520"/>
+    <line x1="940" y1="0" x2="940" y2="520"/>
+    <line x1="1544" y1="0" x2="1544" y2="520"/>
+    <line x1="0" y1="64" x2="1600" y2="64"/>
+    <line x1="0" y1="456" x2="1600" y2="456"/>
+  </g>
+
+  <!-- Corner Registration Ticks -->
+  <g stroke="#f2efea" stroke-opacity="0.45" stroke-width="1.2" fill="none">
+    <path d="M24 38 V24 H38"/>
+    <path d="M1562 24 H1576 V38"/>
+    <path d="M24 482 V496 H38"/>
+    <path d="M1562 496 H1576 V482"/>
+  </g>
+
+  <!-- Top Bar Metadata -->
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" letter-spacing="2.2" fill="#8d939e">
+    <text x="80" y="40">CATALOG // PLATES 01–03</text>
+    <text x="520" y="40">BLENDER 5.2 · CYCLES OPTIX</text>
+    <text x="1520" y="40" text-anchor="end" fill="#ff3b1d">AVU STUDIO</text>
+  </g>
+
+  <!-- Left Panel: Monochrome ASCII Chiaroscuro Band -->
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#f2efea">
+    <text x="80" y="108" fill-opacity="0.20">...::::////====----::::....::::////====----::::....::::====----</text>
+    <text x="80" y="124" fill-opacity="0.34">:::////====####@@@@####====////::::....::::////====####@@@@####</text>
+    <text x="80" y="140" fill-opacity="0.16">----====::::....::::====----====::::....::::====----::::....:::</text>
+  </g>
+
+  <!-- Bold Display Title -->
+  <g font-family="'Space Grotesk', 'Inter', 'Helvetica Neue', Arial, sans-serif" font-weight="700" fill="#f2efea">
+    <text x="80" y="246" font-size="88" letter-spacing="-3.5">EXHIBITION</text>
+    <text x="80" y="336" font-size="88" letter-spacing="-3.5" fill="#ff3b1d">PLATES.</text>
+  </g>
+
+  <!-- Editorial Micro-copy -->
+  <text x="80" y="388" font-family="'Inter', 'Helvetica Neue', Arial, sans-serif" font-size="16.5" fill="#a2a8b3">
+    Form emerges where light meets resistance — still-life refraction, orbital strata, and procedural dew.
+  </text>
+
+  <!-- 5-Pass Discipline Line -->
+  <text x="80" y="428" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" letter-spacing="1.4" fill="#737985">
+    01 DISCOVER  ·  02 DIRECTION  ·  03 MATERIALITY  ·  04 CHIAROSCURO  ·  05 GRADE
+  </text>
+
+  <!-- Right Panel: Swiss Brutalist Stacked Plate Index -->
+  <g transform="translate(976, 86)">
+    <!-- Plate 01: Signal Vermilion -->
+    <rect x="0" y="0" width="544" height="112" fill="url(#redCard)"/>
+    <text x="24" y="30" font-family="ui-monospace, monospace" font-size="11" letter-spacing="2" fill="#050507" font-weight="700">PLATE 01 // RED</text>
+    <text x="520" y="30" text-anchor="end" font-family="ui-monospace, monospace" font-size="11" letter-spacing="1.5" fill="#050507" font-weight="700">3840×2160 · EXHIBITED</text>
+    <text x="24" y="70" font-family="'Space Grotesk', Arial, sans-serif" font-size="32" font-weight="700" fill="#050507" letter-spacing="-0.8">STILL LIFE ON ICE</text>
+    <text x="24" y="96" font-family="ui-monospace, monospace" font-size="11" fill="#050507" fill-opacity="0.82">Refractive ice · Anisotropic metal · Thermal split-key</text>
+
+    <!-- Plate 02: Gallery Paper White -->
+    <rect x="0" y="126" width="544" height="112" fill="#f2efea"/>
+    <text x="24" y="156" font-family="ui-monospace, monospace" font-size="11" letter-spacing="2" fill="#555b66" font-weight="700">PLATE 02 // EXO</text>
+    <text x="520" y="156" text-anchor="end" font-family="ui-monospace, monospace" font-size="11" letter-spacing="1.5" fill="#ff3b1d" font-weight="700">2160×3840 · EXHIBITED</text>
+    <text x="24" y="196" font-family="'Space Grotesk', Arial, sans-serif" font-size="32" font-weight="700" fill="#050507" letter-spacing="-0.8">RUST &amp; SALT ORBIT</text>
+    <text x="24" y="222" font-family="ui-monospace, monospace" font-size="11" fill="#555b66">250mm telephoto · 1.004× cloud shell · Zero image maps</text>
+
+    <!-- Plate 03: Deep Obsidian + Cyan Accent -->
+    <rect x="0" y="252" width="544" height="96" fill="#0b0e14" stroke="#00e5ff" stroke-opacity="0.38"/>
+    <rect x="0" y="252" width="5" height="96" fill="#00e5ff"/>
+    <text x="24" y="280" font-family="ui-monospace, monospace" font-size="11" letter-spacing="2" fill="#00e5ff" font-weight="700">PLATE 03 // DEW</text>
+    <text x="520" y="280" text-anchor="end" font-family="ui-monospace, monospace" font-size="11" letter-spacing="1.5" fill="#34d399" font-weight="700">v1.4.8 BPY · IN STUDIO</text>
+    <text x="24" y="314" font-family="'Space Grotesk', Arial, sans-serif" font-size="26" font-weight="700" fill="#f2efea" letter-spacing="-0.5">DROPLET GENERATOR</text>
+    <text x="24" y="336" font-family="ui-monospace, monospace" font-size="11" fill="#8d939e">BVHTree collision grid · Micro-mist · 123 unit tests</text>
+  </g>
+
+  <!-- Footer -->
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" letter-spacing="2" fill="#737985">
+    <text x="80" y="492">YASH VARDHAN SINGH (AVU)</text>
+    <text x="1520" y="492" text-anchor="end">PROJECTS // 02 EXHIBITED · 01 IN STUDIO</text>
+  </g>
+</svg>
