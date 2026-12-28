@@ -1,4 +1,4 @@
-[← Portfolio](../../README.md) &nbsp;/&nbsp; [Projects](../../README.md) &nbsp;/&nbsp; **02 — EXO**
+[← Portfolio](../../README.md) &nbsp;/&nbsp; [Projects](../README.md) &nbsp;/&nbsp; **02 — EXO**
 
 # 02 / EXO — Procedural Exoplanet
 
@@ -50,11 +50,11 @@ This project is a planetary-visualisation study built to practice the things tha
 ## Files
 
 ```
-exoplanet/
+exo-planet/
 ├── README.md
 ├── source/
 │   └── exo.blend              # Full Blender scene (~117 MB, Git LFS)
-└── renders/
+└── render/
     └── exoplanet.png          # Final 2160 × 3840 render (~10 MB)
 ```
 
