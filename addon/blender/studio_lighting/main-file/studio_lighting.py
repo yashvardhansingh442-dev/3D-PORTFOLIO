@@ -3663,11 +3663,17 @@ class STUDIO_LIGHT_OT_setup(bpy.types.Operator):
 
         if props.auto_exposure_on_setup and getattr(scene, "camera", None) is not None:
             _save_original_color_mgmt(scene, props)
-            delta_ev, measured, p98 = _measure_auto_exposure(scene, target_luma=props.auto_exposure_target)
-            scene.view_settings.exposure = float(delta_ev)
-            props.last_exposure_info = (
-                f"{delta_ev:+.2f} EV (luma {measured:.3f}, p98 {p98:.2f})"
-            )
+            try:
+                delta_ev, measured, p98 = _measure_auto_exposure(scene, target_luma=props.auto_exposure_target)
+            except Exception as exc:
+                props.last_exposure_info = ""
+                note = f"Auto Exposure skipped: {exc}"
+                warning = f"{warning}; {note}" if warning else note
+            else:
+                scene.view_settings.exposure = float(delta_ev)
+                props.last_exposure_info = (
+                    f"{delta_ev:+.2f} EV (luma {measured:.3f}, p98 {p98:.2f})"
+                )
 
         _store_report(props, report, preset, hdri_used=hdri_used, user_override=(props.preset != "AUTO"))
 
