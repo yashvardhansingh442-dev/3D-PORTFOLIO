@@ -1,6 +1,6 @@
 """Reproducible packager for Smart Studio Lighting (legacy + Blender 4.2+ extension zips).
 
-Builds flat-root archives directly from `main file/studio_lighting.py` (single source of truth):
+Builds flat-root archives directly from `main-file/studio_lighting.py` (single source of truth):
   - studio-lighting.zip            (Legacy add-on: Blender 3.6 - 5.x)
   - studio-lighting-extension.zip  (Extension:     Blender 4.2 - 5.x)
 """
@@ -11,7 +11,7 @@ import tomllib
 import zipfile
 
 ADDON_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SRC_PY = os.path.join(ADDON_ROOT, "main file", "studio_lighting.py")
+SRC_PY = os.path.join(ADDON_ROOT, "main-file", "studio_lighting.py")
 README = os.path.join(ADDON_ROOT, "README.md")
 MANIFEST = os.path.join(ADDON_ROOT, "blender_manifest.toml")
 
