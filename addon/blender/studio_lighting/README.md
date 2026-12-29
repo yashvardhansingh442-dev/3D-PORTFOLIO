@@ -1,157 +1,222 @@
-[← Portfolio](https://github.com/yashvardhansingh442-dev/3D-PORTFOLIO#readme) &nbsp;/&nbsp; [Add-ons](https://github.com/yashvardhansingh442-dev/3D-PORTFOLIO/tree/main/addon/blender) &nbsp;/&nbsp; **Smart Studio Lighting**
+# Smart Studio Lighting
 
-<h1 align="center">Smart Studio Lighting</h1>
-<p align="center"><b>One-click scene-aware studio lighting and smart HDRI setup for Blender.</b></p>
+**One-click, scene-aware studio lighting and HDRI setup for Blender.**
 
-<p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-1.0.1-blue">
-  <img alt="Blender" src="https://img.shields.io/badge/Blender-4.2%2B%20%7C%205.2%20tested-orange">
-  <img alt="Python" src="https://img.shields.io/badge/Python-add--on-3776AB">
-</p>
+![Version](https://img.shields.io/badge/version-1.0.1-blue)
+![Blender](https://img.shields.io/badge/Blender-3.6%2B-orange)
+![License](https://img.shields.io/badge/license-GPL--3.0--or--later-green)
 
-**Jump to:** [Introduction](#01--introduction) · [Getting started](#02--getting-started) · [How scene sensing works](#03--how-scene-sensing-works) · [Presets](#04--presets) · [HDRI modes](#05--hdri-modes) · [Developers & testing](#06--developers--testing)
+Smart Studio Lighting reads your scene's size, shape, camera angle and materials,
+then builds a matching light rig, world environment and color setup.
 
----
+## Contents
 
-## 01 · Introduction
+- [Features](#features)
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Quick start](#quick-start)
+- [The sidebar panel](#the-sidebar-panel)
+- [Presets](#presets)
+- [HDRI and backdrop](#hdri-and-backdrop)
+- [How scene sensing works](#how-scene-sensing-works)
+- [Settings reference](#settings-reference)
+- [Scripting](#scripting)
+- [Development](#development)
+- [Troubleshooting](#troubleshooting)
+- [License](#license)
 
-**Smart Studio Lighting** lights any Blender scene in a single click. Instead of dropping fixed 100 W area lights that blow out a watch or barely touch a car, it quickly reads your scene first — subject scale, shape proportions, camera framing, and material response (including linked image textures and packed ORM maps) — then builds a physically calibrated studio rig with matched HDRI reflections and color management.
+## Features
 
-**Non-destructive by design:** each scene owns its own isolated `Studio_Light_Rig` collection, world, camera, and backdrop material. Clicking **Remove All Studio Lights** (or the trash icon next to **One-Click Studio Light**) evacuates any user objects safely out of the rig collection, deletes unused managed datablocks, unmutes your existing lights, restores your original world (protected with a live pointer and `use_fake_user` so it survives `.blend` save & reload), restores your original camera, and restores your original `view_transform`, `look`, and `exposure`.
+- **One-click setup:** builds lights, world and color management together.
+- **Scene sensing:** adapts power, size and placement to your subject.
+- **Seven looks:** choose one, or let Auto pick for you.
+- **Live controls:** adjust intensity, warmth and HDRI without rebuilding.
+- **Per-light control:** change power and color, toggle or solo each light.
+- **Auto camera:** frames your subject from three angles.
+- **Auto exposure:** meters a small test render and sets the exposure.
+- **Look comparison:** renders all seven presets into a contact sheet.
+- **Custom presets:** save, load and delete your own rigs.
+- **Clean removal:** restores your previous world, camera, lights and color settings.
 
----
+## Requirements
 
-## 02 · Getting started
-
-### Install
-
-Pick **one** of the two zip files (both contain the exact same code — do **not** install both at once):
-
-| File | Blender versions | How to install |
-|---|---|---|
-| `studio-lighting-extension.zip` | **4.2+ / 5.x** (recommended) | **Edit → Preferences → Get Extensions → ▾ → Install from Disk…** |
-| `studio-lighting.zip` | **3.6 – 5.x** (legacy add-on) | **Edit → Preferences → Add-ons → ▾ → Install from Disk…** *(or **Install…** in older Blender)* |
-| [`studio_lighting.py`](https://github.com/yashvardhansingh442-dev/3D-PORTFOLIO/blob/main/addon/blender/studio-lighting/main%20file/studio_lighting.py) | **3.6 – 5.x** (single file) | **Edit → Preferences → Add-ons → Install…** |
-
-Then enable **Smart Studio Lighting**.
-
-> **For contributors / GitHub:** Only `main file/studio_lighting.py` is kept as the single source of truth (so there is never a stale duplicate `__init__.py` in the repo). Run `python scripts/package_addon.py` to build clean flat-root zips for **GitHub Releases** — do not commit `.zip` files to git.
-
-### Light a scene in one click
-
-1. Optionally select your hero object(s) (if nothing is selected, the add-on analyzes all visible meshes, curves, text, surfaces, metaballs, and collection instances, and automatically ignores giant ground planes).
-2. Press **N** in the 3D Viewport and open the **Studio Light** tab.
-3. Click **One-Click Studio Light** (or **Showreel Master (Product Animation)** for a 360° turntable rig).
-
-- **Live controls** (update immediately without rebuilding): **Intensity**, **Warmth**, **HDRI Strength**, **HDRI Rotation**, custom camera BG / backdrop colors, and **per-light Rig Lights controls** (power, color, on/off, and solo). Live HDRI controls stay locked to the built preset, and manual per-light colors are preserved across slider changes.
-- **Auto Camera Framing** (non-destructive): pick **Three-Quarter**, **Front**, or **Top-Down** with an **85 mm** default lens and click **Frame Camera**. Creates `StudioLight_Camera` fitted to your subject's bounding box with margin; rebuilding keeps it, and **Remove All Studio Lights** restores your original active camera.
-- **Auto Exposure**: renders a tiny linear HDR probe frame (handles Blender 5.x `VIDEO`/`FFMPEG` output safely), computes scene-referred EV with highlight protection, and applies it to `view_settings.exposure`.
-- **Try All Looks**: renders a small thumbnail of all 7 curated presets plus a labeled contact sheet PNG, displays an inline comparison grid with one-click **Apply** buttons, and fully restores your previous scene state (including manual light edits and unrigged scenes).
-- **Custom Presets**: save and load your tweaked rig (settings, HDRI, color management, exposure, and per-light overrides including manual colors) as collision-safe JSON files in Blender's user config directory.
-- **Rebuild controls** (apply next time you click **One-Click Studio Light**): **Preset**, **Contrast**, **HDRI Mode**, **Add Studio Cyclorama**, **Mute Existing Lights**, **Configure Color Management**, and **Auto Exposure on Setup**.
-- **Re-aim to Selection** moves `StudioLight_Target` and rescales each light's vertical aim offset to match the newly selected object's height.
-
----
-
-## 03 · How scene sensing works
-
-| Signal | What it measures | How the rig adapts |
-|---|---|---|
-| **Scale** | World-space bounding box (`Macro`, `Product`, `Furniture`, `Large`) | Scales light distances, softbox dimensions, and uses inverse-square calibration (`P = E · π · d²`) so exposure stays consistent from centimeters to tens of meters. |
-| **Proportions** | Height vs. horizontal footprint (`Tall`, `Wide`, `Compact`) | Elongates softboxes vertically for bottles/characters or widens them for cars/furniture. |
-| **Camera framing** | Active camera direction and elevation angle (or viewport/front fallback) | Anchors Key, Fill, Rim, and Back lights relative to the camera axis, with per-light vertical aim offsets tracked to `StudioLight_Target`. |
-| **Materials** | Surface-area-weighted Principled BSDF Metallic, Roughness, Transmission Weight, and Base Color luminance — including linked image textures (anti-aliased 2D R2 sampling), packed ORM (`Separate Color`), `ColorRamp`, `Mix`, `Hue/Sat`, `Map Range`, `Math`, and `Mix Shader` trees | Prevents tiny metal screws from skewing a matte body, detects glass/liquids, metals, dark/bright subjects, and displays a clear **Why:** explanation (e.g., `68% metallic surface`). |
-| **Geometry types** | Meshes, curves, 3D text (`FONT`), surfaces, metaballs, and collection instances (`EMPTY` with collection instancing) | Evaluates modifiers, bevels, and instanced transforms via the depsgraph so non-mesh hero assets are framed and weighed accurately. |
-| **Ground plane** | Flat horizontal meshes much larger than the subject | Skipped when framing the hero rig so a huge studio floor never ruins light placement, while keeping its height for the optional cyclorama. |
-
----
-
-## 04 · Presets
-
-Set **Preset** to **Auto (Sense Scene)** to let the add-on pick automatically, or choose any curated look:
-
-| Preset | Best for | Key characteristics |
-|---|---|---|
-| **Showreel Master** | Product animation & 360° turntables | 6-light commercial rig: sculpted key, cool fill, dual silhouette rims (`RIM_L` / `RIM_R`), overhead sweep strip, and subtle low bevel kicker |
-| **Soft Product** | General props & products | Balanced 3-point softbox setup with neutral studio HDRI |
-| **Dramatic Hero** | Metals, tech, hero assets | Focused narrow-spread side key, cool rim, top accent, dark city reflections |
-| **Glass & Liquid** | Bottles, glassware, refraction | Bright backlight + tall side strip lights for crisp transparent edges |
-| **High-Key Clean** | Bright objects, e-commerce | Airy wrap fill, overhead softbox, bright daylight HDRI |
-| **Dark Luxe** | Black/dark matte finishes | Low-key warm key with dual crisp rims and balanced exposure compensation |
-| **Split Cinema** | Stylized product shots | Opposing warm/cool split keys with overhead accent and punchy contrast |
-
----
-
-## 05 · HDRI modes
-
-| Mode | Description |
+| Item | Requirement |
 |---|---|
-| **Auto Built-in HDRI** | Picks the best bundled Blender HDRI (`studio.exr`, `city.exr`, `courtyard.exr`, `interior.exr`, `night.exr`, etc.) for the chosen preset. |
-| **Choose Built-in HDRI** | Manually select any of Blender's 8 built-in world HDRIs. |
-| **Procedural Studio Dome** | Zero-dependency node-based softbox dome with soft key lobe and Z rotation — works anywhere at infinite resolution. |
-| **Custom HDRI File** | Load any `.hdr`, `.exr`, or equirectangular image from disk (safely falls back to the procedural dome if missing). |
-| **Keep Lights Only** | Clean solid world background with area lights only. |
+| Blender | 3.6 or newer |
+| External Python packages | None for normal use |
+| Built-in HDRIs | The studio HDRIs bundled with Blender |
 
-**Clean Camera Background** (enabled by default) uses a Light Path mix node so your objects receive full HDRI lighting and specular reflections while the camera sees a clean, distraction-free studio color.
+## Installation
 
----
+1. Download `studio-lighting.zip`. Do not unzip it.
+2. In Blender, open **Edit > Preferences > Add-ons**.
+3. Choose **Install from Disk** (called **Install** in older versions).
+4. Select the zip file.
+5. Enable **Smart Studio Lighting**.
 
-## 06 · Developers & testing
+The panel appears in the 3D Viewport sidebar under **Studio Light**.
 
-### Scripting
+To update, remove the old version first, restart Blender, then install the new zip.
+
+## Quick start
+
+1. Open a scene and select your main object. This step is optional.
+2. Press **N** in the 3D Viewport and open the **Studio Light** tab.
+3. Click **One-Click Studio Light**.
+4. Switch the viewport to **Rendered** shading to see the result.
+5. Adjust **Intensity** and **Warmth** to taste.
+
+If nothing is selected, the add-on analyzes the visible objects in the scene.
+
+To undo the setup, click **Remove All Studio Lights** or the trash icon.
+
+## The sidebar panel
+
+### Main panel
+
+| Control | What it does |
+|---|---|
+| One-Click Studio Light | Builds or rebuilds the rig |
+| Showreel Master | Builds the product animation look |
+| Look | Selects a preset or Auto |
+| Intensity | Scales the power of the rig lights |
+| Warmth | Shifts color cooler or warmer |
+| Contrast | Changes fill against key; applies on the next rebuild |
+| Auto Expose | Meters the scene and sets exposure |
+| Compare | Renders every preset for side-by-side review |
+| Frame Cam | Creates or repositions the auto camera |
+| Scene Sense | Shows what was detected and why a look was chosen |
+
+### Sub-panels
+
+- **Compare Looks:** thumbnails with buttons to apply a look.
+- **Rig Lights:** power, color, visibility and solo for each light.
+- **Auto Camera:** angle, lens and framing margin.
+- **HDRI & Backdrop:** environment source, rotation, background and cyclorama.
+- **Saved Presets:** save, load and delete custom rigs.
+- **Settings & Cleanup:** build options, preview quality, re-aim and removal.
+
+## Presets
+
+| Preset | Best for | Character |
+|---|---|---|
+| Showreel Master | Turntables and product animation | Six-light commercial rig |
+| Soft Product | General products and props | Balanced, soft three-point light |
+| Dramatic Hero | Metals, tech and hero assets | Focused side key with cool rim |
+| Glass & Liquid | Bottles and glassware | Backlight and tall side strips |
+| High-Key Clean | Bright objects and e-commerce | Airy, even and bright |
+| Dark Luxe | Black or dark matte finishes | Warm low key with crisp rims |
+| Split Cinema | Stylized shots | Opposing warm and cool keys |
+
+**Auto (Sense Scene)** picks one of these from the analysis.
+Choose a preset yourself if you want a fixed style.
+
+## HDRI and backdrop
+
+| Mode | Behavior |
+|---|---|
+| Auto built-in | Uses the HDRI matched to the preset |
+| Chosen built-in | Uses the Blender HDRI you select |
+| Procedural studio dome | Builds a softbox environment from nodes |
+| Custom file | Loads an `.hdr`, `.exr` or equirectangular image |
+| Lights only | Uses a plain world with the area lights |
+
+Built-in choices are Studio, City, Courtyard, Forest, Interior, Night,
+Sunrise and Sunset.
+
+- **Clean Camera Background** keeps HDRI lighting and reflections while the
+  camera sees a plain color. It is on by default.
+- **Studio Cyclorama Backdrop** adds a seamless backdrop. It is off by default.
+- A missing custom file falls back to the procedural dome.
+
+## How scene sensing works
+
+| Signal | What is measured | Effect on the rig |
+|---|---|---|
+| Scale | World-space bounding box | Light distance, size and power |
+| Proportions | Height against footprint | Taller or wider softboxes |
+| Camera | Viewing direction and elevation | Orientation of the lights |
+| Materials | Metallic, roughness, transmission, color | Preset choice and exposure |
+| Ground plane | Large, flat, horizontal meshes | Ignored when framing the subject |
+
+Material values are weighted by surface area, so small details do not
+dominate the result. Linked textures and common shader nodes are sampled.
+
+Meshes, curves, text, surfaces, metaballs and collection instances are supported.
+
+These are estimates. Use **Scene Sense** to check them and override the preset
+when your artistic goal differs.
+
+## Settings reference
+
+| Setting | Default | Notes |
+|---|---|---|
+| Selected Objects Only | On | Falls back to visible objects |
+| Mute Existing Lights | On | Restored when the rig is removed |
+| Configure Color Management | On | Original values are restored on removal |
+| Auto Exposure on Setup | Off | Requires a scene camera |
+| Target Brightness | 0.22 | Range 0.05 to 0.65 |
+| Camera angle | Three-Quarter | Also Front and Top-Down |
+| Lens | 85 mm | Range 18 to 200 mm |
+| Margin | 1.22 | Higher values leave more space |
+| Preview Size | 192 px | Range 64 to 512 |
+| Preview Samples | 8 | Range 2 to 64 |
+
+### Saved presets and previews
+
+Custom presets are JSON files in a `studio_lighting_presets` folder inside
+Blender's user configuration directory. Repeated names get a numeric suffix.
+
+Look previews go to `studio_lighting_previews` in your system's temporary folder.
+Copy the contact sheet elsewhere if you want to keep it.
+
+## Scripting
 
 ```python
 import bpy
 
 props = bpy.context.scene.studio_light_props
-props.preset = "AUTO"            # or "SHOWREEL_MASTER", "SOFT_PRODUCT", "DRAMATIC_HERO", ...
-props.hdri_mode = "AUTO"         # or "BUILTIN", "PROCEDURAL", "CUSTOM", "NONE"
+props.preset = "AUTO"        # or "SOFT_PRODUCT", "DRAMATIC_HERO", ...
+props.hdri_mode = "AUTO"
 props.add_backdrop = True
+
 bpy.ops.studio_light.setup()
-bpy.ops.studio_light.remove()    # restores world, camera, lights, and color management
+bpy.ops.studio_light.frame_camera()
+
+# Restore the scene when finished
+bpy.ops.studio_light.remove()
 ```
 
-### Build clean release zips
+## Development
+
+Run the unit tests without Blender:
 
 ```bash
-cd addon/blender/studio-lighting
-python scripts/package_addon.py
-# Outputs ./dist/studio-lighting.zip and ./dist/studio-lighting-extension.zip
-```
-
-### Pure-Python unit tests (no Blender required)
-
-```bash
-cd addon/blender/studio-lighting
+pip install pytest numpy
 python -m pytest test -q
 ```
 
-### Real Blender (`bpy`) integration tests
+Run the integration tests inside Blender:
 
 ```bash
-blender --background --factory-startup --python addon/blender/studio-lighting/test/test_blender_bpy.py
+blender --background --factory-startup --python test/test_blender_bpy.py
 ```
 
-### Repository layout
+**Known issue:** the current stubs lack some `bpy.types` entries, including
+`Collection`, so unit test collection fails until they are added.
 
-```text
-studio-lighting/
-├── blender_manifest.toml        # Blender 4.2+ / 5.x Extension manifest (with files permission)
-├── main file/
-│   └── studio_lighting.py       # Single self-contained source of truth
-├── scripts/
-│   └── package_addon.py         # Builds flat-root legacy + extension release zips
-├── stubs/
-│   └── blender_stubs.py         # Single lightweight bpy stub module for pure-Python CI
-├── test/
-│   ├── conftest.py              # Auto-selects real bpy or CI stubs
-│   ├── test_auto_camera.py
-│   ├── test_blender_bpy.py      # Real Blender 4.2+ / 5.x integration tests
-│   ├── test_lighting_math.py
-│   ├── test_phase1_blockers.py
-│   ├── test_phase3_sensing.py
-│   ├── test_phase4_features.py
-│   ├── test_scene_analysis.py
-│   └── test_ui_registration.py
-└── README.md
-```
+## Troubleshooting
+
+| Problem | What to try |
+|---|---|
+| No Studio Light tab | Enable the add-on, then press **N** in the 3D Viewport |
+| Nothing changes visually | Use Rendered or Material Preview with scene lights |
+| Lighting fits the wrong object | Select the subject, then rebuild |
+| Exposure looks wrong | Run Auto Expose again or adjust Target Brightness |
+| Auto Exposure does nothing on setup | Add a scene camera or click Frame Cam |
+| Blender pauses during Compare | Lower Preview Size and Preview Samples |
+| Install fails | Use the add-on zip, not a source code archive |
+
+## License
+
+GPL-3.0-or-later. Maintained by **AVU**.
