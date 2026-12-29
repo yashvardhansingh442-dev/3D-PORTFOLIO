@@ -202,9 +202,6 @@ Run the integration tests inside Blender:
 blender --background --factory-startup --python test/test_blender_bpy.py
 ```
 
-**Known issue:** the current stubs lack some `bpy.types` entries, including
-`Collection`, so unit test collection fails until they are added.
-
 ## Troubleshooting
 
 | Problem | What to try |
