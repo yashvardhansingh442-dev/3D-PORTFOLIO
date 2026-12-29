@@ -1,0 +1,16 @@
+schema_version = "1.0.0"
+
+id = "studio_lighting"
+version = "1.0.1"
+name = "Smart Studio Lighting"
+tagline = "One-click scene-aware studio lighting setup with smart HDRI"
+maintainer = "AVU"
+type = "add-on"
+
+blender_version_min = "4.2.0"
+license = ["SPDX:GPL-3.0-or-later"]
+website = "https://github.com/yashvardhansingh442-dev/3D-PORTFOLIO/tree/main/addon/blender/studio-lighting"
+tags = ["Lighting", "Render"]
+
+[permissions]
+files = "Load HDRIs, save/load presets, and write look previews"
