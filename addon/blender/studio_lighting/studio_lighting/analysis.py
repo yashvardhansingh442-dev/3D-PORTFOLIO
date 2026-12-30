@@ -62,6 +62,19 @@ def compute_light_power(
     return max(0.0, float(irradiance) * math.pi * d * d * float(exposure_comp) * float(intensity_mult))
 
 
+def compute_stop_scaled_power(
+    base_power: float,
+    stops: float,
+    intensity_mult: float = 1.0,
+) -> float:
+    """Compute non-compounding light power from base watts and exposure offset in stops.
+
+    Always evaluates `base_power * (2 ** stops) * intensity_mult` so adjusting
+    the offset repeatedly never compounds rounding or previous values.
+    """
+    return max(0.0, float(base_power) * (2.0 ** float(stops)) * float(intensity_mult))
+
+
 def apply_warmth_and_tint(
     kelvin: float,
     tint: Tuple[float, float, float],
@@ -1412,6 +1425,127 @@ def analyze_scene(context: Any, use_selected: bool = True) -> SceneReport:
     report.estimated_key_watts = compute_light_power(key_spec.irradiance, key_dist, comp, 1.0)
     report.summary_text = build_summary_text(report, preset_spec.label)
     return report
+
+
+def analyze_individual_products(
+    context: Any,
+    use_selected: bool = True,
+) -> Tuple[SceneReport, List[Tuple[Any, SceneReport]]]:
+    """Analyze each hero product individually while sharing one scene-wide `forward_xy` key axis.
+
+    Returns `(combined_report, [(product_obj, product_report), ...])`.
+    Floor objects (detected by `detect_floor_indices`) are excluded when not using selection.
+    Every per-product `SceneReport` gets its own bounding box, center, radius, and
+    material stats, while sharing the camera/viewport `forward_xy` so all products
+    have the exact same key side.
+    """
+    combined = analyze_scene(context, use_selected=use_selected)
+    scene = context.scene
+
+    def _is_hero_candidate(o: Any) -> bool:
+        return not _is_helper_object(o) and is_supported_hero_object(
+            o.type,
+            getattr(o, "instance_type", "NONE"),
+            getattr(o, "instance_collection", None) is not None,
+        )
+
+    selected_heroes = []
+    if use_selected:
+        selected_heroes = [o for o in getattr(context, "selected_objects", []) if _is_hero_candidate(o)]
+
+    if selected_heroes:
+        top_candidates = selected_heroes
+        used_selection = True
+    else:
+        top_candidates = [o for o in scene.objects if _is_hero_candidate(o) and not o.hide_render]
+        if not top_candidates:
+            top_candidates = [o for o in scene.objects if _is_hero_candidate(o)]
+        used_selection = False
+
+    depsgraph = None
+    try:
+        depsgraph = context.evaluated_depsgraph_get()
+    except Exception:
+        depsgraph = None
+
+    expanded_groups = []
+    for cand in top_candidates:
+        units = _expand_hero_units(cand, cand.matrix_world)
+        if not units:
+            continue
+        uboxes = [_bbox_for_unit(u[0], u[1], depsgraph) for u in units]
+        grp_min = (
+            min(b[0][0] for b in uboxes),
+            min(b[0][1] for b in uboxes),
+            min(b[0][2] for b in uboxes),
+        )
+        grp_max = (
+            max(b[1][0] for b in uboxes),
+            max(b[1][1] for b in uboxes),
+            max(b[1][2] for b in uboxes),
+        )
+        expanded_groups.append((cand, units, (grp_min, grp_max)))
+
+    if not expanded_groups:
+        return combined, []
+
+    boxes = [g[2] for g in expanded_groups]
+    floor_idxs = set(detect_floor_indices(boxes)) if not used_selection else set()
+    hero_groups = [g for i, g in enumerate(expanded_groups) if i not in floor_idxs] or expanded_groups
+
+    results: List[Tuple[Any, SceneReport]] = []
+    for obj, units, (grp_min, grp_max) in hero_groups:
+        dx = max(0.01, grp_max[0] - grp_min[0])
+        dy = max(0.01, grp_max[1] - grp_min[1])
+        dz = max(0.01, grp_max[2] - grp_min[2])
+        center = (
+            (grp_min[0] + grp_max[0]) * 0.5,
+            (grp_min[1] + grp_max[1]) * 0.5,
+            (grp_min[2] + grp_max[2]) * 0.5,
+        )
+        radius = max(0.05, math.sqrt(dx * dx + dy * dy + dz * dz) * 0.5)
+        dom_size = max(dx, dy, dz)
+
+        prod_report = SceneReport(
+            subject_count=1,
+            subject_names=[obj.name],
+            instanced_count=sum(1 for u in units if u[2]),
+            non_mesh_count=sum(1 for u in units if u[0].type != "MESH"),
+            used_fallback=False,
+            used_selection=used_selection,
+            bbox_min=grp_min,
+            bbox_max=grp_max,
+            center=center,
+            dimensions=(dx, dy, dz),
+            radius=radius,
+            dominant_size=dom_size,
+            materials=_analyze_materials(units, depsgraph=depsgraph),
+            has_camera=combined.has_camera,
+            camera_location=combined.camera_location,
+            camera_distance=combined.camera_distance,
+            camera_focal_length=combined.camera_focal_length,
+            camera_elevation_deg=combined.camera_elevation_deg,
+            forward_xy=combined.forward_xy,  # SHARED key side across all products
+            has_floor=combined.has_floor,
+            floor_z=combined.floor_z,
+            existing_light_count=combined.existing_light_count,
+        )
+        prod_report.scale_class = classify_scale(prod_report.dominant_size)
+        prod_report.shape_class = classify_shape(prod_report.dimensions)
+        prod_report.surface_profile = classify_surface(prod_report.materials)
+        rec_preset, comp = recommend_preset_and_exposure(
+            prod_report.surface_profile,
+            prod_report.shape_class,
+            prod_report.scale_class,
+            prod_report.materials.avg_albedo_lum,
+        )
+        prod_report.recommended_preset = rec_preset
+        prod_report.recommended_hdri = PRESETS[rec_preset].hdri_file
+        prod_report.preset_reason = explain_preset_choice(prod_report, rec_preset, user_override=False)
+        prod_report.exposure_comp = comp
+        results.append((obj, prod_report))
+
+    return combined, results
 
 
 def _store_report(

@@ -1,5 +1,6 @@
 """Constants, dataclasses, curated studio presets, and custom JSON preset storage."""
 
+import hashlib
 import json
 import math
 import os
@@ -28,6 +29,8 @@ TAG_BASE_SIZE_X = "sl_base_size_x"
 TAG_BASE_SIZE_Y = "sl_base_size_y"
 TAG_BASE_COLOR = "sl_base_color"
 TAG_PRE_SOLO_MUTED = "sl_pre_solo_muted"
+TAG_PRODUCT_KEY = "sl_product_key"
+TAG_EXPOSURE_STOPS = "sl_exposure_stops"
 
 CUSTOM_PRESET_SCHEMA = 1
 CUSTOM_PRESET_DIR_NAME = "studio_lighting_presets"
@@ -329,9 +332,18 @@ BUILTIN_HDRI_ENUM_ITEMS = [
 
 
 def slugify_preset_name(name: str) -> str:
-    """Convert a human preset name into a safe filename slug."""
-    s = re.sub(r"[^a-zA-Z0-9_-]+", "_", (name or "").strip().lower()).strip("_")
-    return s or "custom_preset"
+    """Convert a human preset name into a safe filename slug.
+
+    When the name contains non-English (non-ASCII) characters, appends a short
+    SHA-256 hash of the full stripped name so distinct names never collide.
+    """
+    clean = (name or "").strip()
+    ascii_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", clean.lower()).strip("_")
+    base = ascii_slug or "custom_preset"
+    if any(ord(ch) > 127 for ch in clean):
+        short_hash = hashlib.sha256(clean.encode("utf-8")).hexdigest()[:8]
+        return f"{base}_{short_hash}"
+    return base
 
 
 def resolve_unique_preset_path(preset_dir: str, name: str, overwrite: bool = False) -> Tuple[str, str]:
@@ -461,8 +473,12 @@ def _custom_preset_enum_items(_self: Any, _context: Any) -> List[Tuple[str, str,
 
 
 def _capture_current_preset_data(scene: Any, props: Any, name: str) -> Dict[str, Any]:
-    """Capture settings and per-light overrides from the active scene's rig."""
-    from .rig import _collect_managed_lights, _colors_close
+    """Capture settings, camera framing, and per-light overrides/transforms from the active rig."""
+    from .rig import _collect_managed_lights, _colors_close, _get_rig_camera, _get_rig_target
+    target = _get_rig_target(scene)
+    tgt_loc = tuple(target.location) if target is not None else (0.0, 0.0, 0.0)
+    rig_cam = _get_rig_camera(scene)
+
     settings = {
         "preset": props.active_preset_key or props.preset,
         "intensity_mult": float(props.intensity_mult),
@@ -479,6 +495,10 @@ def _capture_current_preset_data(scene: Any, props: Any, name: str) -> Dict[str,
         "add_backdrop": bool(props.add_backdrop),
         "backdrop_color_manual": bool(props.backdrop_color_manual),
         "backdrop_color": list(props.backdrop_color),
+        "camera_angle": str(props.camera_angle),
+        "camera_lens_mm": float(props.camera_lens_mm),
+        "camera_margin": float(props.camera_margin),
+        "has_auto_camera": bool(rig_cam is not None),
         "view_transform": str(scene.view_settings.view_transform),
         "look": str(scene.view_settings.look),
         "exposure": float(scene.view_settings.exposure),
@@ -491,6 +511,11 @@ def _capture_current_preset_data(scene: Any, props: Any, name: str) -> Dict[str,
         is_manual = bool(lobj.get("sl_color_manual", False))
         if last_col is not None and not _colors_close(cur_col, last_col):
             is_manual = True
+        rel_loc = [
+            float(lobj.location[0]) - float(tgt_loc[0]),
+            float(lobj.location[1]) - float(tgt_loc[1]),
+            float(lobj.location[2]) - float(tgt_loc[2]),
+        ]
         entry: Dict[str, Any] = {
             "role": str(lobj.get(TAG_ROLE, lobj.name)),
             "energy": float(ldata.energy),
@@ -500,6 +525,11 @@ def _capture_current_preset_data(scene: Any, props: Any, name: str) -> Dict[str,
             "kelvin": float(lobj.get("sl_kelvin", 5500.0)),
             "muted": bool(lobj.hide_render),
             "size_x": float(ldata.size),
+            "rel_location": rel_loc,
+            "rotation_mode": str(lobj.rotation_mode),
+            "rotation_euler": [float(v) for v in lobj.rotation_euler],
+            "rotation_quaternion": [float(v) for v in lobj.rotation_quaternion],
+            "scale": [float(v) for v in lobj.scale],
         }
         if hasattr(ldata, "size_y"):
             entry["size_y"] = float(ldata.size_y)
@@ -510,8 +540,11 @@ def _capture_current_preset_data(scene: Any, props: Any, name: str) -> Dict[str,
 
 
 def _apply_custom_preset_data(scene: Any, props: Any, data: Dict[str, Any]) -> None:
-    """Apply deserialized custom preset settings and per-light overrides."""
-    from .rig import _collect_managed_lights, _restore_pre_solo_states
+    """Apply deserialized custom preset settings, camera framing, and per-light overrides.
+
+    Fully backwards-compatible with older JSON presets missing transform or camera fields.
+    """
+    from .rig import _collect_managed_lights, _get_rig_camera, _get_rig_target, _restore_pre_solo_states
     from .world import _save_original_color_mgmt
     s = data["settings"]
     base_key = s.get("preset", "SOFT_PRODUCT")
@@ -520,7 +553,11 @@ def _apply_custom_preset_data(scene: Any, props: Any, data: Dict[str, Any]) -> N
     elif base_key == "AUTO":
         props.preset = "AUTO"
 
-    # Sync last_warmth_applied BEFORE setting warmth so update callback doesn't clobber colors
+    # Sync last_*_applied BEFORE setting sliders so live update callbacks don't clobber overrides
+    if "intensity_mult" in s:
+        props.last_intensity_applied = float(s["intensity_mult"])
+    if "contrast" in s:
+        props.last_contrast_applied = float(s["contrast"])
     if "warmth" in s:
         props.last_warmth_applied = float(s["warmth"])
 
@@ -550,10 +587,30 @@ def _apply_custom_preset_data(scene: Any, props: Any, data: Dict[str, Any]) -> N
     if "backdrop_color" in s and len(s["backdrop_color"]) == 3:
         props.backdrop_color = tuple(float(c) for c in s["backdrop_color"])
 
-    # Rebuild rig first using base preset settings
-    bpy.ops.studio_light.setup()
+    # Restore camera framing settings if present in preset (backwards-compatible)
+    has_cam_fields = any(k in s for k in ("camera_angle", "camera_lens_mm", "camera_margin"))
+    if "camera_angle" in s and s["camera_angle"] in CAMERA_ANGLE_SPECS:
+        props.camera_angle = str(s["camera_angle"])
+    if "camera_lens_mm" in s:
+        props.camera_lens_mm = float(s["camera_lens_mm"])
+    if "camera_margin" in s:
+        props.camera_margin = float(s["camera_margin"])
 
-    # Then apply exact per-light overrides by role
+    # Rebuild rig first using base preset settings (ignore keep_light_positions when loading a preset)
+    orig_keep = bool(getattr(props, "keep_light_positions", False))
+    try:
+        props.keep_light_positions = False
+        bpy.ops.studio_light.setup()
+    finally:
+        props.keep_light_positions = orig_keep
+
+    # Re-frame auto camera if preset saved camera settings and either had an auto camera or one exists
+    if has_cam_fields and (bool(s.get("has_auto_camera", False)) or _get_rig_camera(scene) is not None):
+        bpy.ops.studio_light.frame_camera()
+
+    # Then apply exact per-light overrides and relative transforms by role
+    target = _get_rig_target(scene)
+    tgt_loc = tuple(target.location) if target is not None else (0.0, 0.0, 0.0)
     by_role = {str(lt.get("role", "")): lt for lt in data.get("lights", [])}
     _restore_pre_solo_states(props, scene)
     for lobj in _collect_managed_lights(scene):
@@ -584,6 +641,25 @@ def _apply_custom_preset_data(scene: Any, props: Any, data: Dict[str, Any]) -> N
             muted = bool(ov["muted"])
             lobj.hide_viewport = muted
             lobj.hide_render = muted
+        # Restore relative light transform if present (old JSONs without these skip cleanly)
+        if "rel_location" in ov and len(ov["rel_location"]) == 3:
+            rl = ov["rel_location"]
+            lobj.location = (
+                float(tgt_loc[0]) + float(rl[0]),
+                float(tgt_loc[1]) + float(rl[1]),
+                float(tgt_loc[2]) + float(rl[2]),
+            )
+        if "rotation_mode" in ov:
+            try:
+                lobj.rotation_mode = str(ov["rotation_mode"])
+            except Exception:
+                pass
+        if "rotation_euler" in ov and len(ov["rotation_euler"]) == 3:
+            lobj.rotation_euler = tuple(float(v) for v in ov["rotation_euler"])
+        if "rotation_quaternion" in ov and len(ov["rotation_quaternion"]) == 4:
+            lobj.rotation_quaternion = tuple(float(v) for v in ov["rotation_quaternion"])
+        if "scale" in ov and len(ov["scale"]) == 3:
+            lobj.scale = tuple(float(v) for v in ov["scale"])
 
     if "view_transform" in s or "look" in s or "exposure" in s:
         _save_original_color_mgmt(scene, props)

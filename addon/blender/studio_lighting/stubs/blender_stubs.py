@@ -66,6 +66,7 @@ def install() -> None:
     bpy_props = types.ModuleType("bpy.props")
     for name in (
         "BoolProperty",
+        "CollectionProperty",
         "EnumProperty",
         "FloatProperty",
         "FloatVectorProperty",

@@ -11,6 +11,7 @@ from .analysis import (
     _is_helper_object,
     _store_report,
     adjust_light_for_scene,
+    analyze_individual_products,
     analyze_scene,
     build_summary_text,
     format_watts,
@@ -18,16 +19,21 @@ from .analysis import (
 from .presets import (
     CAMERA_ANGLE_ITEMS,
     PRESETS,
+    SUPPORTED_HERO_TYPES,
+    TAG_EXPOSURE_STOPS,
     TAG_HELPER,
     TAG_PRE_SOLO_MUTED,
+    TAG_PRODUCT_KEY,
     TAG_ROLE,
     _apply_custom_preset_data,
     _capture_current_preset_data,
     deserialize_custom_preset,
     get_custom_preset_dir,
     resolve_unique_preset_path,
+    slugify_preset_name,
 )
 from .rig import (
+    _apply_product_exposure_stops,
     _capture_render_state,
     _clear_preview_collection,
     _clear_rig_objects,
@@ -76,7 +82,12 @@ class STUDIO_LIGHT_OT_setup(bpy.types.Operator):
         if props.configure_color_mgmt:
             _save_original_color_mgmt(scene, props)
 
-        report = analyze_scene(context, use_selected=props.use_selected)
+        per_product = bool(getattr(props, "per_product_mode", False))
+        product_entries = []
+        if per_product:
+            report, product_entries = analyze_individual_products(context, use_selected=props.use_selected)
+        else:
+            report = analyze_scene(context, use_selected=props.use_selected)
         preset_key = report.recommended_preset if props.preset == "AUTO" else props.preset
         preset = PRESETS.get(preset_key, PRESETS["SOFT_PRODUCT"])
 
@@ -88,18 +99,110 @@ class STUDIO_LIGHT_OT_setup(bpy.types.Operator):
 
         # Build / rebuild this scene's rig collection cleanly (keeps user objects & auto camera!)
         col = _get_or_create_rig_collection(scene)
+        preserved_transforms = {}
+        if bool(getattr(props, "keep_light_positions", False)):
+            for lobj in _collect_managed_lights(scene):
+                role = str(lobj.get(TAG_ROLE, ""))
+                pkey_prev = str(lobj.get(TAG_PRODUCT_KEY, ""))
+                if role:
+                    preserved_transforms[(pkey_prev, role)] = {
+                        "location": tuple(lobj.location),
+                        "rotation_mode": str(lobj.rotation_mode),
+                        "rotation_euler": tuple(lobj.rotation_euler),
+                        "rotation_quaternion": tuple(lobj.rotation_quaternion),
+                        "scale": tuple(lobj.scale),
+                    }
+
         _clear_rig_objects(col, scene=scene, keep_camera=True)
 
-        target_obj = _create_target_empty(col, report.center, report.radius)
-        props.rig_target = target_obj
+        props.last_intensity_applied = float(props.intensity_mult)
+        props.last_contrast_applied = float(props.contrast)
         props.last_warmth_applied = float(props.warmth)
 
         key_power = 0.0
-        for spec in preset.lights:
-            adapted = adjust_light_for_scene(spec, report, props.contrast)
-            _, power = _create_area_light(col, target_obj, adapted, report, report.exposure_comp, props)
-            if spec.role == "KEY":
-                key_power = power
+        if per_product and product_entries:
+            # Preserve existing per-product stop offsets across rebuilds
+            existing_by_obj = {
+                item.obj.name: (float(item.exposure_stops), float(item.key_exposure_stops))
+                for item in props.product_items
+                if item.obj is not None
+            }
+            existing_by_key = {
+                str(item.product_key): (float(item.exposure_stops), float(item.key_exposure_stops))
+                for item in props.product_items
+            }
+            props.product_items.clear()
+            seen_keys = set()
+            first_target = None
+
+            for prod_obj, prod_report in product_entries:
+                pkey = slugify_preset_name(prod_obj.name)
+                base_key = pkey
+                idx = 2
+                while pkey in seen_keys:
+                    pkey = f"{base_key}_{idx}"
+                    idx += 1
+                seen_keys.add(pkey)
+
+                item = props.product_items.add()
+                item.obj = prod_obj
+                item.product_key = pkey
+                item.label = prod_obj.name
+                saved = existing_by_obj.get(prod_obj.name) or existing_by_key.get(pkey)
+                if saved is not None:
+                    item.exposure_stops = saved[0]
+                    item.key_exposure_stops = saved[1]
+
+                t_obj = _create_target_empty(
+                    col,
+                    prod_report.center,
+                    prod_report.radius,
+                    name=f"SL_{pkey}_Target",
+                    product_key=pkey,
+                )
+                if first_target is None:
+                    first_target = t_obj
+
+                for spec in preset.lights:
+                    adapted = adjust_light_for_scene(spec, prod_report, props.contrast)
+                    lobj, power = _create_area_light(
+                        col,
+                        t_obj,
+                        adapted,
+                        prod_report,
+                        prod_report.exposure_comp,
+                        props,
+                        product_key=pkey,
+                        name_prefix=f"SL_{pkey}",
+                    )
+                    lobj["sl_product_label"] = prod_obj.name
+                    tr = preserved_transforms.get((pkey, spec.role))
+                    if tr is not None:
+                        lobj.location = tr["location"]
+                        lobj.rotation_mode = tr["rotation_mode"]
+                        lobj.rotation_euler = tr["rotation_euler"]
+                        lobj.rotation_quaternion = tr["rotation_quaternion"]
+                        lobj.scale = tr["scale"]
+                    if spec.role == "KEY" and key_power == 0.0:
+                        key_power = power
+
+            props.rig_target = first_target
+        else:
+            target_obj = _create_target_empty(col, report.center, report.radius)
+            props.rig_target = target_obj
+
+            for spec in preset.lights:
+                adapted = adjust_light_for_scene(spec, report, props.contrast)
+                lobj, power = _create_area_light(col, target_obj, adapted, report, report.exposure_comp, props)
+                tr = preserved_transforms.get(("", spec.role))
+                if tr is not None:
+                    lobj.location = tr["location"]
+                    lobj.rotation_mode = tr["rotation_mode"]
+                    lobj.rotation_euler = tr["rotation_euler"]
+                    lobj.rotation_quaternion = tr["rotation_quaternion"]
+                    lobj.scale = tr["scale"]
+                if spec.role == "KEY":
+                    key_power = power
 
         report.estimated_key_watts = key_power
         report.summary_text = build_summary_text(report, preset.label)
@@ -116,6 +219,9 @@ class STUDIO_LIGHT_OT_setup(bpy.types.Operator):
 
         props.solo_light_name = ""
         props.active_preset_key = preset.key
+
+        # Reapply any per-product stop offsets non-compoundingly after rebuilding
+        _apply_product_exposure_stops(scene, props)
 
         if props.auto_exposure_on_setup and getattr(scene, "camera", None) is not None:
             _save_original_color_mgmt(scene, props)
@@ -326,6 +432,85 @@ class STUDIO_LIGHT_OT_reset_solo(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class STUDIO_LIGHT_OT_sync_products(bpy.types.Operator):
+    """Sync the per-product exposure list from selected hero objects (preserves existing stops)"""
+
+    bl_idname = "studio_light.sync_products"
+    bl_label = "Sync Products"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context: Any) -> set:
+        scene = context.scene
+        props = scene.studio_light_props
+        candidates = [
+            o for o in getattr(context, "selected_objects", [])
+            if not _is_helper_object(o) and o.type in SUPPORTED_HERO_TYPES
+        ]
+        if not candidates:
+            candidates = [
+                o for o in scene.objects
+                if not _is_helper_object(o) and o.type in SUPPORTED_HERO_TYPES and not o.hide_render
+            ]
+        if not candidates:
+            self.report({"WARNING"}, "No product objects found to sync.")
+            return {"CANCELLED"}
+
+        existing_by_key = {
+            str(item.product_key): (float(item.exposure_stops), float(item.key_exposure_stops))
+            for item in props.product_items
+        }
+        existing_by_obj = {
+            item.obj.name: (float(item.exposure_stops), float(item.key_exposure_stops))
+            for item in props.product_items
+            if item.obj is not None
+        }
+
+        props.product_items.clear()
+        seen_keys = set()
+        for obj in candidates:
+            pkey = slugify_preset_name(obj.name)
+            base_key = pkey
+            idx = 2
+            while pkey in seen_keys:
+                pkey = f"{base_key}_{idx}"
+                idx += 1
+            seen_keys.add(pkey)
+
+            item = props.product_items.add()
+            item.obj = obj
+            item.product_key = pkey
+            item.label = obj.name
+            saved = existing_by_obj.get(obj.name) or existing_by_key.get(pkey)
+            if saved is not None:
+                item.exposure_stops = saved[0]
+                item.key_exposure_stops = saved[1]
+
+        self.report({"INFO"}, f"Synced {len(props.product_items)} product(s) for exposure offsets.")
+        return {"FINISHED"}
+
+
+class STUDIO_LIGHT_OT_reset_product_stops(bpy.types.Operator):
+    """Reset all per-product and per-light exposure offsets back to 0.0 stops"""
+
+    bl_idname = "studio_light.reset_product_stops"
+    bl_label = "Reset Stops"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context: Any) -> set:
+        scene = context.scene
+        props = scene.studio_light_props
+        for item in props.product_items:
+            item.exposure_stops = 0.0
+            item.key_exposure_stops = 0.0
+        for lobj in _collect_managed_lights(scene):
+            if hasattr(lobj, "sl_exposure_stops"):
+                lobj.sl_exposure_stops = 0.0
+            lobj[TAG_EXPOSURE_STOPS] = 0.0
+        _apply_product_exposure_stops(scene, props)
+        self.report({"INFO"}, "Reset all exposure offsets to 0.00 stops.")
+        return {"FINISHED"}
+
+
 class STUDIO_LIGHT_OT_save_preset(bpy.types.Operator):
     """Save the current studio lighting rig and tweaks as a custom JSON preset"""
 
@@ -521,11 +706,43 @@ class STUDIO_LIGHT_OT_try_all_looks(bpy.types.Operator):
             if o.type == "LIGHT" and not _is_helper_object(o)
         }
         had_rig = _get_rig_collection(scene) is not None
+        rig_col = _get_rig_collection(scene)
+        had_lights_before = bool(_collect_managed_lights(scene))
         saved_rig = (
             _capture_current_preset_data(scene, props, "_sl_try_all_looks_restore")
             if had_rig
             else None
         )
+        # Snapshot every existing rig object's transform, visibility, and light settings
+        saved_rig_objects: List[Tuple[str, Any, dict]] = []
+        if rig_col is not None:
+            for obj in rig_col.objects:
+                if not obj.get(TAG_HELPER, False):
+                    continue
+                snap = {
+                    "role": str(obj.get(TAG_ROLE, "")),
+                    "location": tuple(obj.location),
+                    "rotation_mode": str(obj.rotation_mode),
+                    "rotation_euler": tuple(obj.rotation_euler),
+                    "rotation_quaternion": tuple(obj.rotation_quaternion),
+                    "scale": tuple(obj.scale),
+                    "hide_viewport": bool(obj.hide_viewport),
+                    "hide_render": bool(obj.hide_render),
+                }
+                if obj.type == "LIGHT" and obj.data is not None:
+                    ldata = obj.data
+                    l_snap = {
+                        "energy": float(ldata.energy),
+                        "color": tuple(ldata.color),
+                        "shape": str(getattr(ldata, "shape", "RECTANGLE")),
+                        "size": float(getattr(ldata, "size", 1.0)),
+                    }
+                    if hasattr(ldata, "size_y"):
+                        l_snap["size_y"] = float(ldata.size_y)
+                    if hasattr(ldata, "spread"):
+                        l_snap["spread"] = float(ldata.spread)
+                    snap["light"] = l_snap
+                saved_rig_objects.append((obj.name, snap["role"], snap))
         saved_solo = props.solo_light_name
         saved_pre_solo = {
             o.name: bool(o[TAG_PRE_SOLO_MUTED])
@@ -590,13 +807,62 @@ class STUDIO_LIGHT_OT_try_all_looks(bpy.types.Operator):
                     bpy.data.images.remove(sheet_img)
                 created_sheet = sheet_path
         finally:
-            if saved_rig is not None:
+            if saved_rig is not None and had_lights_before:
                 _apply_custom_preset_data(scene, props, saved_rig)
+                # Reapply exact per-object transforms, visibility, and light settings
+                restored_col = _get_rig_collection(scene)
+                if restored_col is not None and saved_rig_objects:
+                    by_name = {o.name: o for o in restored_col.objects if o.get(TAG_HELPER, False)}
+                    by_role = {
+                        str(o.get(TAG_ROLE, "")): o
+                        for o in restored_col.objects
+                        if o.get(TAG_HELPER, False) and o.get(TAG_ROLE, "") != "AIM_OFFSET"
+                    }
+                    for orig_name, role, snap in saved_rig_objects:
+                        obj = by_name.get(orig_name) or (by_role.get(role) if role and role != "AIM_OFFSET" else None)
+                        if obj is None:
+                            continue
+                        obj.location = snap["location"]
+                        obj.rotation_mode = snap["rotation_mode"]
+                        obj.rotation_euler = snap["rotation_euler"]
+                        obj.rotation_quaternion = snap["rotation_quaternion"]
+                        obj.scale = snap["scale"]
+                        obj.hide_viewport = snap["hide_viewport"]
+                        obj.hide_render = snap["hide_render"]
+                        if "light" in snap and obj.type == "LIGHT" and obj.data is not None:
+                            ls = snap["light"]
+                            obj.data.energy = ls["energy"]
+                            obj.data.color = ls["color"]
+                            if hasattr(obj.data, "shape"):
+                                obj.data.shape = ls["shape"]
+                            if hasattr(obj.data, "size"):
+                                obj.data.size = ls["size"]
+                            if "size_y" in ls and hasattr(obj.data, "size_y"):
+                                obj.data.size_y = ls["size_y"]
+                            if "spread" in ls and hasattr(obj.data, "spread"):
+                                obj.data.spread = ls["spread"]
                 if saved_solo:
                     for lobj in _collect_managed_lights(scene):
                         if lobj.name in saved_pre_solo:
                             lobj[TAG_PRE_SOLO_MUTED] = saved_pre_solo[lobj.name]
                     props.solo_light_name = saved_solo
+            elif had_rig and not had_lights_before:
+                # Rig collection existed (e.g. Frame Camera only) with NO lights beforehand:
+                # remove all lights/helpers created by Try All Looks, keeping the camera intact!
+                cur_col = _get_rig_collection(scene)
+                if cur_col is not None:
+                    _clear_rig_objects(cur_col, scene=scene, keep_camera=True)
+                _restore_muted_lights(scene)
+                _restore_original_world(scene, props)
+                _restore_original_color_mgmt(scene, props)
+                scene.world = orig_world
+                if orig_world is not None and hasattr(orig_world, "use_fake_user"):
+                    orig_world.use_fake_user = orig_world_fake
+                for lname, (hr, hv) in orig_user_lights.items():
+                    lo = bpy.data.objects.get(lname)
+                    if lo is not None:
+                        lo.hide_render = hr
+                        lo.hide_viewport = hv
             elif had_rig:
                 bpy.ops.studio_light.setup()
             else:

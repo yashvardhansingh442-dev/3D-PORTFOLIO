@@ -90,10 +90,8 @@ class STUDIO_LIGHT_PT_main(bpy.types.Panel):
         sliders.prop(props, "warmth", slider=True)
         sliders.prop(props, "contrast", slider=True)
         if has_rig:
-            hint = mood_box.row()
-            hint.alignment = "CENTER"
-            hint.enabled = False
-            hint.label(text="Contrast applies on rebuild", icon="INFO")
+            mood_box.prop(props, "keep_light_positions")
+        mood_box.prop(props, "per_product_mode")
 
         # Friendly Scene Sense Readout Card
         sense_box = layout.box()
@@ -187,30 +185,57 @@ class STUDIO_LIGHT_PT_lights(_StudioLightSubPanel, bpy.types.Panel):
             bar.operator("studio_light.reset_solo", text="Exit Solo Mode", icon="LOOP_BACK")
 
         col = layout.column(align=True)
-        for lobj in sorted(lights, key=lambda o: str(o.get(TAG_ROLE, o.name))):
-            role = str(lobj.get(TAG_ROLE, lobj.name)).replace("_", " ").title()
+        for lobj in sorted(lights, key=lambda o: (str(o.get("sl_product_label", "")), str(o.get(TAG_ROLE, o.name)))):
+            role_raw = str(lobj.get(TAG_ROLE, lobj.name)).replace("_", " ").title()
+            prod_lbl = str(lobj.get("sl_product_label", "")).strip()
+            role = f"{prod_lbl} · {role_raw}" if prod_lbl else role_raw
             is_muted = bool(lobj.hide_render)
             is_solo = (props.solo_light_name == lobj.name)
 
-            row = col.row(align=True)
-            tog = row.operator(
+            card = col.box()
+            card_col = card.column(align=True)
+
+            row1 = card_col.row(align=True)
+            tog = row1.operator(
                 "studio_light.toggle_light",
                 text="",
                 icon="HIDE_ON" if is_muted else "LIGHT_DATA",
                 depress=not is_muted,
             )
             tog.light_name = lobj.name
-            sol = row.operator("studio_light.solo_light", text="S", depress=is_solo)
+            sol = row1.operator("studio_light.solo_light", text="S", depress=is_solo)
             sol.light_name = lobj.name
-
-            lbl = row.row()
+            lbl = row1.row()
             lbl.enabled = not is_muted
             lbl.label(text=role)
+            swatch = row1.row(align=True)
+            swatch.enabled = not is_muted
+            swatch.prop(lobj.data, "color", text="")
 
-            ctrl = row.row(align=True)
-            ctrl.enabled = not is_muted
-            ctrl.prop(lobj.data, "energy", text="")
-            ctrl.prop(lobj.data, "color", text="")
+            row2 = card_col.row(align=True)
+            row2.enabled = not is_muted
+            row2.prop(lobj.data, "energy", text="W")
+            row2.prop(lobj, "sl_exposure_stops", text="EV", slider=True)
+
+        # Per-product exposure offsets (non-compounding: base * 2^stops)
+        layout.separator(factor=0.35)
+        prod_box = layout.box()
+        hdr = prod_box.row(align=True)
+        hdr.label(text="Product Exposure (Stops)", icon="SEQ_HISTOGRAM")
+        hdr.operator("studio_light.sync_products", text="", icon="FILE_REFRESH")
+        hdr.operator("studio_light.reset_product_stops", text="", icon="LOOP_BACK")
+
+        if len(props.product_items) > 0:
+            pcol = prod_box.column(align=True)
+            for item in props.product_items:
+                pcol.label(text=item.label or item.product_key)
+                prow = pcol.row(align=True)
+                prow.prop(item, "exposure_stops", text="All", slider=True)
+                prow.prop(item, "key_exposure_stops", text="Key", slider=True)
+        else:
+            hint = prod_box.row()
+            hint.enabled = False
+            hint.label(text="Select products & click Sync for stop offsets")
 
 
 class STUDIO_LIGHT_PT_camera(_StudioLightSubPanel, bpy.types.Panel):

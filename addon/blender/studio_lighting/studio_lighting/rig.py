@@ -14,6 +14,7 @@ from .analysis import (
     apply_warmth_and_tint,
     compute_light_position,
     compute_light_power,
+    compute_stop_scaled_power,
     compute_exposure_stops,
     srgb_to_linear_channel,
 )
@@ -30,12 +31,14 @@ from .presets import (
     TAG_BASE_COLOR,
     TAG_BASE_SIZE_X,
     TAG_BASE_SIZE_Y,
+    TAG_EXPOSURE_STOPS,
     TAG_HELPER,
     TAG_KEY_RATIO,
     TAG_MANAGED_LIGHT,
     TAG_ORIGINAL_HIDE_RN,
     TAG_ORIGINAL_HIDE_VP,
     TAG_PRE_SOLO_MUTED,
+    TAG_PRODUCT_KEY,
     TAG_RIG,
     TAG_ROLE,
     TARGET_NAME,
@@ -494,13 +497,20 @@ def _mute_existing_lights(scene: Any) -> None:
             obj.hide_viewport = True
 
 
-def _create_target_empty(col: Any, center: Tuple[float, float, float], radius: float) -> Any:
-    empty = bpy.data.objects.new(TARGET_NAME, None)
+def _create_target_empty(
+    col: Any,
+    center: Tuple[float, float, float],
+    radius: float,
+    name: str = TARGET_NAME,
+    product_key: str = "",
+) -> Any:
+    empty = bpy.data.objects.new(name, None)
     empty.empty_display_type = "SPHERE"
     empty.empty_display_size = max(0.05, radius * 0.14)
     empty.location = center
     empty[TAG_HELPER] = True
     empty[TAG_ROLE] = "TARGET"
+    empty[TAG_PRODUCT_KEY] = str(product_key or "")
     col.objects.link(empty)
     return empty
 
@@ -512,6 +522,8 @@ def _create_area_light(
     report: SceneReport,
     exposure_comp: float,
     props: Any,
+    product_key: str = "",
+    name_prefix: str = "SL",
 ) -> Tuple[Any, float]:
     """Create a physically scaled Area light aimed at `target_obj`."""
     radius = report.radius
@@ -523,13 +535,15 @@ def _create_area_light(
         spec.elevation_deg,
         distance,
     )
-    power = compute_light_power(spec.irradiance, distance, exposure_comp, props.intensity_mult)
+    base_power = compute_light_power(spec.irradiance, distance, exposure_comp, 1.0)
+    power = compute_stop_scaled_power(base_power, 0.0, props.intensity_mult)
     color = apply_warmth_and_tint(spec.kelvin, spec.tint, props.warmth)
 
     size_x = max(0.08, radius * spec.size_x_mult)
     size_y = max(0.08, radius * spec.size_y_mult)
 
-    ldata = bpy.data.lights.new(name=f"SL_{spec.role}", type="AREA")
+    light_name = f"{name_prefix}_{spec.role}"
+    ldata = bpy.data.lights.new(name=light_name, type="AREA")
     ldata.shape = spec.shape
     ldata.size = size_x
     if spec.shape == "RECTANGLE" and hasattr(ldata, "size_y"):
@@ -539,12 +553,15 @@ def _create_area_light(
     if hasattr(ldata, "spread"):
         ldata.spread = math.radians(max(10.0, min(180.0, spec.spread_deg)))
 
-    lobj = bpy.data.objects.new(name=f"SL_{spec.role}", object_data=ldata)
+    lobj = bpy.data.objects.new(name=light_name, object_data=ldata)
     lobj.location = pos
     lobj[TAG_HELPER] = True
     lobj[TAG_MANAGED_LIGHT] = True
     lobj[TAG_ROLE] = spec.role
-    lobj[TAG_KEY_RATIO] = compute_light_power(spec.irradiance, distance, exposure_comp, 1.0)
+    lobj[TAG_KEY_RATIO] = base_power
+    lobj["sl_contrast_at_build"] = float(getattr(props, "contrast", 0.0))
+    lobj[TAG_PRODUCT_KEY] = str(product_key or "")
+    lobj[TAG_EXPOSURE_STOPS] = 0.0
     lobj[TAG_BASE_SIZE_X] = size_x
     lobj[TAG_BASE_SIZE_Y] = size_y
     lobj[TAG_BASE_COLOR] = list(spec.tint)
@@ -554,13 +571,14 @@ def _create_area_light(
 
     # Aim empty respects per-light target_z_offset while staying parented to StudioLight_Target
     if abs(spec.target_z_offset) > 1e-5:
-        aim_obj = bpy.data.objects.new(name=f"SL_Aim_{spec.role}", object_data=None)
+        aim_obj = bpy.data.objects.new(name=f"{name_prefix}_Aim_{spec.role}", object_data=None)
         aim_obj.empty_display_type = "PLAIN_AXES"
         aim_obj.empty_display_size = max(0.03, radius * 0.08)
         aim_obj.parent = target_obj
         aim_obj.location = (0.0, 0.0, report.dimensions[2] * spec.target_z_offset)
         aim_obj[TAG_HELPER] = True
         aim_obj[TAG_ROLE] = "AIM_OFFSET"
+        aim_obj[TAG_PRODUCT_KEY] = str(product_key or "")
         aim_obj["sl_target_z_offset"] = float(spec.target_z_offset)
         col.objects.link(aim_obj)
     else:
@@ -699,10 +717,12 @@ def _colors_close(a: Sequence[float], b: Sequence[float], tol: float = 1e-3) -> 
 
 
 def _update_rig_live(self: Any, context: Any) -> None:
-    """Update intensity, warmth, HDRI rotation/strength, and backdrop color for THIS scene only.
+    """Scale intensity, contrast, warmth, HDRI, and backdrop live without losing manual edits.
 
-    Preserves custom per-light colors edited via the color picker or loaded from
-    custom presets (never clobbering them when dragging Intensity/HDRI sliders).
+    - Intensity scales each light's *current* energy by the ratio `new / old`
+      (never resets a manually edited 999 W light back to default power).
+    - Warmth only adjusts color temperature on non-manual lights and never touches power.
+    - Contrast scales fill vs. key/rim power & spread proportionally in real time.
     """
     if context is None or not hasattr(context, "scene"):
         return
@@ -711,16 +731,45 @@ def _update_rig_live(self: Any, context: Any) -> None:
     if props is None:
         return
 
+    new_int = max(0.001, float(props.intensity_mult))
+    old_int = max(0.001, float(getattr(props, "last_intensity_applied", new_int)))
+    int_changed = abs(new_int - old_int) > 1e-5
+    int_ratio = new_int / old_int if int_changed else 1.0
+
+    new_con = float(props.contrast)
+    old_con = float(getattr(props, "last_contrast_applied", new_con))
+    con_changed = abs(new_con - old_con) > 1e-5
+
     warmth_changed = abs(float(props.warmth) - float(getattr(props, "last_warmth_applied", 0.0))) > 1e-5
 
     for obj in _collect_managed_lights(scene):
-        base_power = float(obj.get(TAG_KEY_RATIO, obj.data.energy))
-        obj.data.energy = max(0.0, base_power * props.intensity_mult)
+        # 1. Scale current energy proportionally when Intensity changes
+        if int_changed:
+            obj.data.energy = max(0.0, float(obj.data.energy) * int_ratio)
 
+        # 2. Scale fill/key/rim energy & spread proportionally when Contrast changes
+        if con_changed:
+            role = str(obj.get(TAG_ROLE, ""))
+            if role == "FILL":
+                old_e = max(0.15, 1.0 - old_con * 0.65)
+                new_e = max(0.15, 1.0 - new_con * 0.65)
+                obj.data.energy = max(0.0, float(obj.data.energy) * (new_e / old_e))
+                old_s = max(0.6, 1.0 - old_con * 0.15)
+                new_s = max(0.6, 1.0 - new_con * 0.15)
+                if hasattr(obj.data, "size"):
+                    obj.data.size = max(0.01, float(obj.data.size) * (new_s / old_s))
+            elif role in ("KEY", "RIM", "RIM_L", "RIM_R", "BACK"):
+                old_e = max(0.5, 1.0 + old_con * 0.30)
+                new_e = max(0.5, 1.0 + new_con * 0.30)
+                obj.data.energy = max(0.0, float(obj.data.energy) * (new_e / old_e))
+                if hasattr(obj.data, "spread"):
+                    spread_deg = math.degrees(float(obj.data.spread)) - (new_con - old_con) * 28.0
+                    obj.data.spread = math.radians(max(30.0, min(160.0, spread_deg)))
+
+        # 3. Preserve manually edited colors and only apply Warmth when Warmth changes
         cur_col = [float(obj.data.color[0]), float(obj.data.color[1]), float(obj.data.color[2])]
         last_col = obj.get("sl_last_applied_color")
         if last_col is not None and not _colors_close(cur_col, last_col):
-            # User edited the color picker directly — lock it as manual!
             obj["sl_color_manual"] = True
             obj["sl_last_applied_color"] = cur_col
 
@@ -731,6 +780,10 @@ def _update_rig_live(self: Any, context: Any) -> None:
             obj.data.color = new_col
             obj["sl_last_applied_color"] = list(new_col)
 
+    if int_changed:
+        props.last_intensity_applied = new_int
+    if con_changed:
+        props.last_contrast_applied = new_con
     if warmth_changed:
         props.last_warmth_applied = float(props.warmth)
 
@@ -939,6 +992,97 @@ def _collect_managed_lights(scene: Any = None) -> List[Any]:
     if col is None:
         return []
     return [o for o in col.objects if o.type == "LIGHT" and o.get(TAG_HELPER, False) and o.get(TAG_MANAGED_LIGHT, False)]
+
+
+def _contrast_energy_mult(role: str, contrast: float) -> float:
+    """Return the energy multiplier applied by the contrast slider for a light role."""
+    if role == "FILL":
+        return max(0.15, 1.0 - contrast * 0.65)
+    if role in ("KEY", "RIM", "RIM_L", "RIM_R", "BACK"):
+        return max(0.5, 1.0 + contrast * 0.30)
+    return 1.0
+
+
+def _apply_product_exposure_stops(scene: Any, props: Any, product_key: Optional[str] = None) -> int:
+    """Apply non-compounding exposure stop offsets from `props.product_items` to matching lights.
+
+    For each light matched to a product item (or matching `TAG_PRODUCT_KEY`):
+      - `KEY` lights use `item.exposure_stops + item.key_exposure_stops`
+      - All other roles use `item.exposure_stops`
+      - Energy is always computed from stored unshifted `TAG_KEY_RATIO`:
+        `energy = base_power * (new_con / build_con) * (2 ** stops) * props.intensity_mult`
+    Returns the number of lights updated.
+    """
+    if scene is None or props is None:
+        return 0
+    items = getattr(props, "product_items", None)
+    if not items:
+        return 0
+
+    item_map: Dict[str, Any] = {}
+    for item in items:
+        pkey = str(getattr(item, "product_key", "")).strip()
+        if pkey and (product_key is None or pkey == product_key):
+            item_map[pkey] = item
+
+    if not item_map:
+        return 0
+
+    updated = 0
+    intensity = float(getattr(props, "intensity_mult", 1.0))
+    cur_con = float(getattr(props, "contrast", 0.0))
+    for lobj in _collect_managed_lights(scene):
+        pkey = str(lobj.get(TAG_PRODUCT_KEY, "")).strip()
+        item = item_map.get(pkey)
+        if item is None:
+            continue
+        base_power = float(lobj.get(TAG_KEY_RATIO, 0.0))
+        if base_power <= 0.0:
+            continue
+        role = str(lobj.get(TAG_ROLE, ""))
+        stops = float(getattr(item, "exposure_stops", 0.0))
+        if role == "KEY":
+            stops += float(getattr(item, "key_exposure_stops", 0.0))
+        build_con = float(lobj.get("sl_contrast_at_build", cur_con))
+        con_ratio = _contrast_energy_mult(role, cur_con) / _contrast_energy_mult(role, build_con)
+        lobj.data.energy = compute_stop_scaled_power(base_power * con_ratio, stops, intensity)
+        lobj[TAG_EXPOSURE_STOPS] = float(stops)
+        updated += 1
+    return updated
+
+
+def _update_product_exposure_stops(self: Any, context: Any) -> None:
+    """Live callback when a product's exposure_stops or key_exposure_stops changes."""
+    if context is None or not hasattr(context, "scene"):
+        return
+    scene = context.scene
+    props = getattr(scene, "studio_light_props", None)
+    if props is None:
+        return
+    pkey = str(getattr(self, "product_key", "")).strip()
+    if pkey:
+        _apply_product_exposure_stops(scene, props, product_key=pkey)
+
+
+def _update_light_exposure_stops(self: Any, context: Any) -> None:
+    """Live callback for a single managed light's non-compounding stop offset."""
+    if self is None or getattr(self, "type", "") != "LIGHT" or getattr(self, "data", None) is None:
+        return
+    if not self.get(TAG_MANAGED_LIGHT, False):
+        return
+    base_power = float(self.get(TAG_KEY_RATIO, 0.0))
+    if base_power <= 0.0:
+        return
+    scene = getattr(context, "scene", None) if context is not None else None
+    props = getattr(scene, "studio_light_props", None) if scene is not None else None
+    intensity = float(getattr(props, "intensity_mult", 1.0)) if props is not None else 1.0
+    cur_con = float(getattr(props, "contrast", 0.0)) if props is not None else 0.0
+    build_con = float(self.get("sl_contrast_at_build", cur_con))
+    role = str(self.get(TAG_ROLE, ""))
+    con_ratio = _contrast_energy_mult(role, cur_con) / _contrast_energy_mult(role, build_con)
+    stops = float(getattr(self, "sl_exposure_stops", 0.0))
+    self.data.energy = compute_stop_scaled_power(base_power * con_ratio, stops, intensity)
+    self[TAG_EXPOSURE_STOPS] = stops
 
 
 def _restore_pre_solo_states(props: Any, scene: Any = None) -> None:

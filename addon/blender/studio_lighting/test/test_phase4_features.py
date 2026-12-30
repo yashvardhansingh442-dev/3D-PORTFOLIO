@@ -53,6 +53,25 @@ def test_resolve_unique_preset_path_prevents_collisions(tmp_path):
     assert path_ow == path1
 
 
+def test_non_english_preset_names_append_short_hash():
+    # Plain ASCII stays clean with no hash suffix
+    assert sl.slugify_preset_name("Warm Studio Look") == "warm_studio_look"
+
+    # Distinct non-English names produce distinct hashed filenames
+    slug_jp = sl.slugify_preset_name("日本語ライト")
+    slug_cn = sl.slugify_preset_name("中文灯光")
+    assert slug_jp != slug_cn
+    assert slug_jp.startswith("custom_preset_")
+    assert slug_cn.startswith("custom_preset_")
+    assert len(slug_jp.rsplit("_", 1)[1]) == 8
+
+    # Mixed ASCII + accented names also include hash so 'Café' != 'Cafe'
+    slug_accent = sl.slugify_preset_name("Café Studio")
+    slug_plain = sl.slugify_preset_name("Cafe Studio")
+    assert slug_accent != slug_plain
+    assert len(slug_accent.rsplit("_", 1)[1]) == 8
+
+
 def test_compute_exposure_stops_dark_bright_and_highlight_cap():
     # Underexposed dark frame (0.055 linear -> target 0.22 => +2.0 EV)
     ev_dark, luma_d, _ = sl.compute_exposure_stops([0.055] * 100, target_luma=0.22)

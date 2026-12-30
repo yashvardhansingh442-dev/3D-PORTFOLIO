@@ -69,3 +69,13 @@ def test_warmth_shift_changes_color_balance():
     assert cooler[2] > warmer[2]
     assert math.isclose(max(warmer), 1.0, rel_tol=1e-6)
     assert math.isclose(max(cooler), 1.0, rel_tol=1e-6)
+
+
+def test_stop_scaled_power_non_compounding():
+    base = 120.0
+    assert math.isclose(sl.compute_stop_scaled_power(base, 0.0, 1.0), 120.0, rel_tol=1e-6)
+    assert math.isclose(sl.compute_stop_scaled_power(base, 1.0, 1.0), 240.0, rel_tol=1e-6)
+    assert math.isclose(sl.compute_stop_scaled_power(base, -1.0, 1.0), 60.0, rel_tol=1e-6)
+    assert math.isclose(sl.compute_stop_scaled_power(base, -0.5, 1.0), base * (2.0 ** -0.5), rel_tol=1e-6)
+    assert math.isclose(sl.compute_stop_scaled_power(base, 0.7, 1.5), base * (2.0 ** 0.7) * 1.5, rel_tol=1e-6)
+    assert sl.compute_stop_scaled_power(0.0, 2.0, 1.0) == 0.0

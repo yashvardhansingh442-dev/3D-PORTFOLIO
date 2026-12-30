@@ -17,17 +17,10 @@ bl_info = {
 }
 
 
-# Legacy add-on reinstall/reload only re-runs this file, so drop cached submodules.
-if "bpy" in locals():
-    import sys
-
-    for _name in [m for m in sys.modules if m.startswith(__name__ + ".")]:
-        del sys.modules[_name]
-        globals().pop(_name.rsplit(".", 1)[-1], None)
-
 import bpy
 from bpy.props import (
     BoolProperty,
+    CollectionProperty,
     EnumProperty,
     FloatProperty,
     FloatVectorProperty,
@@ -55,11 +48,13 @@ from .operators import (
     STUDIO_LIGHT_OT_load_preset,
     STUDIO_LIGHT_OT_reaim,
     STUDIO_LIGHT_OT_remove,
+    STUDIO_LIGHT_OT_reset_product_stops,
     STUDIO_LIGHT_OT_reset_solo,
     STUDIO_LIGHT_OT_save_preset,
     STUDIO_LIGHT_OT_select_rig,
     STUDIO_LIGHT_OT_setup,
     STUDIO_LIGHT_OT_solo_light,
+    STUDIO_LIGHT_OT_sync_products,
     STUDIO_LIGHT_OT_toggle_light,
     STUDIO_LIGHT_OT_try_all_looks,
 )
@@ -70,8 +65,11 @@ from .presets import (
     _custom_preset_enum_items,
 )
 from .rig import (
+    _apply_product_exposure_stops,
     _clear_preview_collection,
     _collect_managed_lights,
+    _update_light_exposure_stops,
+    _update_product_exposure_stops,
     _update_rig_live,
     compute_auto_camera_pose,
     stitch_contact_sheet_rgba,
@@ -93,6 +91,50 @@ from .world import (
     _save_original_world,
 )
 
+class StudioLightProductItem(bpy.types.PropertyGroup):
+    """Per-product exposure offset settings (non-compounding stops from base energy)."""
+
+    obj: PointerProperty(
+        name="Product",
+        description="Hero product object this exposure offset belongs to",
+        type=bpy.types.Object,
+    )
+    product_key: StringProperty(
+        name="Product Key",
+        description="Stable key matching managed lights tagged with sl_product_key",
+        default="",
+    )
+    label: StringProperty(
+        name="Label",
+        description="Display label for this product",
+        default="",
+    )
+    exposure_stops: FloatProperty(
+        name="Stops",
+        description="Exposure offset in stops (energy = base * 2^stops, never compounds)",
+        default=0.0,
+        min=-4.0,
+        max=4.0,
+        soft_min=-2.0,
+        soft_max=2.0,
+        step=10,
+        precision=2,
+        update=_update_product_exposure_stops,
+    )
+    key_exposure_stops: FloatProperty(
+        name="Key Stops",
+        description="Extra exposure offset in stops applied only to this product's KEY light",
+        default=0.0,
+        min=-4.0,
+        max=4.0,
+        soft_min=-2.0,
+        soft_max=2.0,
+        step=10,
+        precision=2,
+        update=_update_product_exposure_stops,
+    )
+
+
 class StudioLightProperties(bpy.types.PropertyGroup):
     preset: EnumProperty(
         name="Preset",
@@ -104,6 +146,11 @@ class StudioLightProperties(bpy.types.PropertyGroup):
         name="Selected Objects Only",
         description="Analyze and frame selected mesh objects (falls back to all visible meshes)",
         default=True,
+    )
+    per_product_mode: BoolProperty(
+        name="Per-Product Rigs",
+        description="Build the same key/rim rig around each selected product from its own bounding box with a shared key side",
+        default=False,
     )
     intensity_mult: FloatProperty(
         name="Intensity",
@@ -120,6 +167,7 @@ class StudioLightProperties(bpy.types.PropertyGroup):
         default=0.0,
         min=-1.0,
         max=1.0,
+        update=_update_rig_live,
     )
     warmth: FloatProperty(
         name="Warmth",
@@ -260,7 +308,14 @@ class StudioLightProperties(bpy.types.PropertyGroup):
     rig_backdrop_mat: PointerProperty(type=bpy.types.Material)
     rig_target: PointerProperty(type=bpy.types.Object)
     rig_camera: PointerProperty(type=bpy.types.Object)
+    last_intensity_applied: FloatProperty(default=1.0)
+    last_contrast_applied: FloatProperty(default=0.0)
     last_warmth_applied: FloatProperty(default=0.0)
+    keep_light_positions: BoolProperty(
+        name="Keep Light Positions",
+        description="Preserve moved/rotated studio light positions when rebuilding the rig",
+        default=True,
+    )
     has_saved_world: BoolProperty(default=False)
     previous_world: PointerProperty(type=bpy.types.World)
     previous_world_name: StringProperty(default="")
@@ -301,9 +356,11 @@ class StudioLightProperties(bpy.types.PropertyGroup):
     last_reason: StringProperty(default="")
     last_camera_info: StringProperty(default="")
     last_key_watts: FloatProperty(default=0.0)
+    product_items: CollectionProperty(type=StudioLightProductItem)
 
 
 CLASSES = (
+    StudioLightProductItem,
     StudioLightProperties,
     STUDIO_LIGHT_OT_setup,
     STUDIO_LIGHT_OT_analyze,
@@ -313,6 +370,8 @@ CLASSES = (
     STUDIO_LIGHT_OT_toggle_light,
     STUDIO_LIGHT_OT_solo_light,
     STUDIO_LIGHT_OT_reset_solo,
+    STUDIO_LIGHT_OT_sync_products,
+    STUDIO_LIGHT_OT_reset_product_stops,
     STUDIO_LIGHT_OT_save_preset,
     STUDIO_LIGHT_OT_load_preset,
     STUDIO_LIGHT_OT_delete_preset,
@@ -334,10 +393,24 @@ def register() -> None:
     for cls in CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.Scene.studio_light_props = PointerProperty(type=StudioLightProperties)
+    bpy.types.Object.sl_exposure_stops = FloatProperty(
+        name="Stops",
+        description="Per-light exposure offset in stops (energy = base * 2^stops, never compounds)",
+        default=0.0,
+        min=-4.0,
+        max=4.0,
+        soft_min=-2.0,
+        soft_max=2.0,
+        step=10,
+        precision=2,
+        update=_update_light_exposure_stops,
+    )
 
 
 def unregister() -> None:
     _clear_preview_collection()
+    if hasattr(bpy.types.Object, "sl_exposure_stops"):
+        del bpy.types.Object.sl_exposure_stops
     if hasattr(bpy.types.Scene, "studio_light_props"):
         del bpy.types.Scene.studio_light_props
     for cls in reversed(CLASSES):
