@@ -24,10 +24,8 @@ except ImportError:
 
 if REAL_BPY:
     ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    for sub in ("main file", "main-file"):
-        main_dir = os.path.join(ROOT, sub)
-        if os.path.isdir(main_dir) and main_dir not in sys.path:
-            sys.path.insert(0, main_dir)
+    if ROOT not in sys.path:
+        sys.path.insert(0, ROOT)
     from mathutils import Vector
     import studio_lighting as sl
 

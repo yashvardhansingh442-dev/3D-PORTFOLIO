@@ -3,8 +3,7 @@ import os
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-for sub in ("main file", "main-file", "stubs"):
-    p = os.path.join(ROOT, sub)
+for p in (ROOT, os.path.join(ROOT, "stubs")):
     if os.path.isdir(p) and p not in sys.path:
         sys.path.insert(0, p)
 

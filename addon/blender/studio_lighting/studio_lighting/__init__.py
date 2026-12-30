@@ -1,0 +1,348 @@
+"""Smart Studio Lighting — One-click scene-aware studio lighting add-on for Blender.
+
+Analyzes scene geometry scale, subject proportions, camera framing, and material
+properties (metallic, glass/transmissive, roughness, albedo luminance) to place
+physically calibrated studio lights, balanced HDRI / procedural world lighting,
+optional cyclorama backdrop, and color management in a single click.
+"""
+
+bl_info = {
+    "name": "Smart Studio Lighting",
+    "author": "AVU",
+    "version": (1, 0, 1),
+    "blender": (3, 6, 0),
+    "location": "View3D > Sidebar (N) > Studio Light",
+    "description": "One-click scene-aware studio lighting setup with smart HDRI and automatic exposure",
+    "category": "Lighting",
+}
+
+
+# Legacy add-on reinstall/reload only re-runs this file, so drop cached submodules.
+if "bpy" in locals():
+    import sys
+
+    for _name in [m for m in sys.modules if m.startswith(__name__ + ".")]:
+        del sys.modules[_name]
+        globals().pop(_name.rsplit(".", 1)[-1], None)
+
+import bpy
+from bpy.props import (
+    BoolProperty,
+    EnumProperty,
+    FloatProperty,
+    FloatVectorProperty,
+    IntProperty,
+    PointerProperty,
+    StringProperty,
+)
+
+from . import analysis, operators, presets, rig, ui, world
+
+# Re-export public symbols so tests & scripts can use `import studio_lighting as sl`
+from .analysis import *  # noqa: F401,F403
+from .analysis import (  # explicit private helpers used by unit tests
+    _eval_math_op,
+    _eval_mix_color,
+    _sample_image_rgba,
+    _store_report,
+)
+from .operators import (
+    STUDIO_LIGHT_OT_analyze,
+    STUDIO_LIGHT_OT_apply_look,
+    STUDIO_LIGHT_OT_auto_exposure,
+    STUDIO_LIGHT_OT_delete_preset,
+    STUDIO_LIGHT_OT_frame_camera,
+    STUDIO_LIGHT_OT_load_preset,
+    STUDIO_LIGHT_OT_reaim,
+    STUDIO_LIGHT_OT_remove,
+    STUDIO_LIGHT_OT_reset_solo,
+    STUDIO_LIGHT_OT_save_preset,
+    STUDIO_LIGHT_OT_select_rig,
+    STUDIO_LIGHT_OT_setup,
+    STUDIO_LIGHT_OT_solo_light,
+    STUDIO_LIGHT_OT_toggle_light,
+    STUDIO_LIGHT_OT_try_all_looks,
+)
+from .presets import *  # noqa: F401,F403
+from .presets import (
+    _apply_custom_preset_data,
+    _capture_current_preset_data,
+    _custom_preset_enum_items,
+)
+from .rig import (
+    _clear_preview_collection,
+    _collect_managed_lights,
+    _update_rig_live,
+    compute_auto_camera_pose,
+    stitch_contact_sheet_rgba,
+)
+from .ui import (
+    STUDIO_LIGHT_PT_advanced,
+    STUDIO_LIGHT_PT_camera,
+    STUDIO_LIGHT_PT_compare,
+    STUDIO_LIGHT_PT_lights,
+    STUDIO_LIGHT_PT_main,
+    STUDIO_LIGHT_PT_presets,
+    STUDIO_LIGHT_PT_world,
+)
+from .world import (
+    _configure_color_management,
+    _restore_original_color_mgmt,
+    _restore_original_world,
+    _save_original_color_mgmt,
+    _save_original_world,
+)
+
+class StudioLightProperties(bpy.types.PropertyGroup):
+    preset: EnumProperty(
+        name="Preset",
+        description="Studio lighting mood preset",
+        items=PRESET_ENUM_ITEMS,
+        default="AUTO",
+    )
+    use_selected: BoolProperty(
+        name="Selected Objects Only",
+        description="Analyze and frame selected mesh objects (falls back to all visible meshes)",
+        default=True,
+    )
+    intensity_mult: FloatProperty(
+        name="Intensity",
+        description="Overall multiplier for studio rig lights",
+        default=1.0,
+        min=0.05,
+        max=5.0,
+        soft_max=3.0,
+        update=_update_rig_live,
+    )
+    contrast: FloatProperty(
+        name="Contrast",
+        description="Balance between fill light and key/rim sculpting (-1 soft, +1 dramatic)",
+        default=0.0,
+        min=-1.0,
+        max=1.0,
+    )
+    warmth: FloatProperty(
+        name="Warmth",
+        description="Shift color temperature cooler (-1) or warmer (+1)",
+        default=0.0,
+        min=-1.0,
+        max=1.0,
+        update=_update_rig_live,
+    )
+    hdri_mode: EnumProperty(
+        name="HDRI Mode",
+        description="Environment lighting source",
+        items=HDRI_MODE_ITEMS,
+        default="AUTO",
+    )
+    builtin_hdri: EnumProperty(
+        name="Built-in HDRI",
+        description="Choose one of Blender's bundled studio/world HDRIs",
+        items=BUILTIN_HDRI_ENUM_ITEMS,
+        default="studio.exr",
+    )
+    custom_hdri_path: StringProperty(
+        name="Custom HDRI",
+        description="Path to an .hdr, .exr, or equirectangular image file",
+        default="",
+        subtype="FILE_PATH",
+    )
+    hdri_strength_mult: FloatProperty(
+        name="HDRI Strength",
+        description="Multiplier for the HDRI environment strength",
+        default=1.0,
+        min=0.0,
+        max=4.0,
+        update=_update_rig_live,
+    )
+    hdri_rotation: FloatProperty(
+        name="HDRI Rotation",
+        description="Additional horizontal rotation of the HDRI in degrees",
+        default=0.0,
+        min=-180.0,
+        max=180.0,
+        subtype="NONE",
+        update=_update_rig_live,
+    )
+    use_camera_bg_override: BoolProperty(
+        name="Clean Camera Background",
+        description="Keep HDRI reflections on objects while showing a clean solid studio color to the camera",
+        default=True,
+    )
+    camera_bg_color_manual: BoolProperty(
+        name="Custom BG Color",
+        description="Override the preset's camera background color",
+        default=False,
+    )
+    camera_bg_color: FloatVectorProperty(
+        name="Camera BG Color",
+        subtype="COLOR",
+        size=3,
+        default=(0.03, 0.032, 0.038),
+        min=0.0,
+        max=1.0,
+        update=_update_rig_live,
+    )
+    add_backdrop: BoolProperty(
+        name="Add Studio Cyclorama",
+        description="Create a smooth curved studio sweep backdrop scaled and aligned to the subject",
+        default=False,
+    )
+    backdrop_color_manual: BoolProperty(
+        name="Custom Backdrop Color",
+        description="Override the preset's cyclorama surface color",
+        default=False,
+    )
+    backdrop_color: FloatVectorProperty(
+        name="Backdrop Color",
+        subtype="COLOR",
+        size=3,
+        default=(0.14, 0.145, 0.155),
+        min=0.0,
+        max=1.0,
+        update=_update_rig_live,
+    )
+    mute_existing_lights: BoolProperty(
+        name="Mute Existing Lights",
+        description="Temporarily hide non-rig scene lights so they don't compete with the studio rig",
+        default=True,
+    )
+    configure_color_mgmt: BoolProperty(
+        name="Configure Color Management",
+        description="Automatically set AgX (or Filmic fallback) and matching contrast look",
+        default=True,
+    )
+    auto_exposure_on_setup: BoolProperty(
+        name="Auto Exposure on Setup",
+        description="Run a fast low-resolution linear test render during setup to dial in exposure",
+        default=False,
+    )
+    auto_exposure_target: FloatProperty(
+        name="Target Brightness",
+        description="Target linear midtone luminance for Auto Exposure (default 0.22)",
+        default=0.22,
+        min=0.05,
+        max=0.65,
+    )
+    custom_preset_name: StringProperty(
+        name="Preset Name",
+        description="Name for saving the current studio rig as a custom preset",
+        default="My Studio Look",
+    )
+    saved_preset_enum: EnumProperty(
+        name="Saved Presets",
+        description="Custom studio presets stored on disk",
+        items=_custom_preset_enum_items,
+    )
+    preview_resolution: bpy.props.IntProperty(
+        name="Preview Size",
+        description="Thumbnail resolution (px) for Try All Looks",
+        default=192,
+        min=64,
+        max=512,
+    )
+    preview_samples: bpy.props.IntProperty(
+        name="Preview Samples",
+        description="Samples per thumbnail for Try All Looks",
+        default=8,
+        min=2,
+        max=64,
+    )
+    solo_light_name: StringProperty(default="")
+    has_look_previews: BoolProperty(default=False)
+    last_contact_sheet_path: StringProperty(default="")
+    last_exposure_info: StringProperty(default="")
+
+    # Read-only analysis snapshot & non-destructive backup stored on the scene
+    has_analysis: BoolProperty(default=False)
+    rig_collection: PointerProperty(type=bpy.types.Collection)
+    rig_world: PointerProperty(type=bpy.types.World)
+    rig_backdrop_mat: PointerProperty(type=bpy.types.Material)
+    rig_target: PointerProperty(type=bpy.types.Object)
+    rig_camera: PointerProperty(type=bpy.types.Object)
+    last_warmth_applied: FloatProperty(default=0.0)
+    has_saved_world: BoolProperty(default=False)
+    previous_world: PointerProperty(type=bpy.types.World)
+    previous_world_name: StringProperty(default="")
+    previous_world_had_fake_user: BoolProperty(default=False)
+    has_saved_color_mgmt: BoolProperty(default=False)
+    previous_view_transform: StringProperty(default="")
+    previous_look: StringProperty(default="")
+    previous_exposure: FloatProperty(default=0.0)
+    has_saved_camera: BoolProperty(default=False)
+    previous_camera: PointerProperty(type=bpy.types.Object)
+    camera_angle: EnumProperty(
+        name="Camera Angle",
+        description="Preset camera framing angle around the subject",
+        items=CAMERA_ANGLE_ITEMS,
+        default="THREE_QUARTER",
+    )
+    camera_lens_mm: FloatProperty(
+        name="Lens (mm)",
+        description="Focal length for the auto-framed camera",
+        default=85.0,
+        min=18.0,
+        max=200.0,
+    )
+    camera_margin: FloatProperty(
+        name="Margin",
+        description="Framing margin multiplier around the subject bounding box",
+        default=1.22,
+        min=1.05,
+        max=2.0,
+    )
+    active_preset_key: StringProperty(default="")
+    last_preset_key: StringProperty(default="")
+    last_preset_label: StringProperty(default="")
+    last_hdri_used: StringProperty(default="")
+    last_summary: StringProperty(default="")
+    last_scale_info: StringProperty(default="")
+    last_surface_info: StringProperty(default="")
+    last_reason: StringProperty(default="")
+    last_camera_info: StringProperty(default="")
+    last_key_watts: FloatProperty(default=0.0)
+
+
+CLASSES = (
+    StudioLightProperties,
+    STUDIO_LIGHT_OT_setup,
+    STUDIO_LIGHT_OT_analyze,
+    STUDIO_LIGHT_OT_reaim,
+    STUDIO_LIGHT_OT_select_rig,
+    STUDIO_LIGHT_OT_remove,
+    STUDIO_LIGHT_OT_toggle_light,
+    STUDIO_LIGHT_OT_solo_light,
+    STUDIO_LIGHT_OT_reset_solo,
+    STUDIO_LIGHT_OT_save_preset,
+    STUDIO_LIGHT_OT_load_preset,
+    STUDIO_LIGHT_OT_delete_preset,
+    STUDIO_LIGHT_OT_auto_exposure,
+    STUDIO_LIGHT_OT_frame_camera,
+    STUDIO_LIGHT_OT_apply_look,
+    STUDIO_LIGHT_OT_try_all_looks,
+    STUDIO_LIGHT_PT_main,
+    STUDIO_LIGHT_PT_compare,
+    STUDIO_LIGHT_PT_lights,
+    STUDIO_LIGHT_PT_camera,
+    STUDIO_LIGHT_PT_world,
+    STUDIO_LIGHT_PT_presets,
+    STUDIO_LIGHT_PT_advanced,
+)
+
+
+def register() -> None:
+    for cls in CLASSES:
+        bpy.utils.register_class(cls)
+    bpy.types.Scene.studio_light_props = PointerProperty(type=StudioLightProperties)
+
+
+def unregister() -> None:
+    _clear_preview_collection()
+    if hasattr(bpy.types.Scene, "studio_light_props"):
+        del bpy.types.Scene.studio_light_props
+    for cls in reversed(CLASSES):
+        bpy.utils.unregister_class(cls)
+
+
+if __name__ == "__main__":
+    register()

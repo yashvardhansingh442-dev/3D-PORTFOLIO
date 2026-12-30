@@ -1,23 +1,18 @@
 """Reproducible packager for Smart Studio Lighting (legacy + Blender 4.2+ extension zips).
 
-Builds flat-root archives directly from `main-file/studio_lighting.py` (single source of truth):
+Builds flat-root archives directly from the `studio_lighting/` package (single source of truth):
   - studio-lighting.zip            (Legacy add-on: Blender 3.6 - 5.x)
   - studio-lighting-extension.zip  (Extension:     Blender 4.2 - 5.x)
 """
 import argparse
-import hashlib
 import os
 import tomllib
 import zipfile
 
 ADDON_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SRC_PY = os.path.join(ADDON_ROOT, "main-file", "studio_lighting.py")
+SRC_DIR = os.path.join(ADDON_ROOT, "studio_lighting")
 README = os.path.join(ADDON_ROOT, "README.md")
 MANIFEST = os.path.join(ADDON_ROOT, "blender_manifest.toml")
-
-
-def _sha256_short(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()[:12]
 
 
 def build_packages(out_dir: str) -> tuple[str, str]:
@@ -31,25 +26,20 @@ def build_packages(out_dir: str) -> tuple[str, str]:
     legacy_path = os.path.join(out_dir, "studio-lighting.zip")
     ext_path = os.path.join(out_dir, "studio-lighting-extension.zip")
 
-    with zipfile.ZipFile(legacy_path, "w", zipfile.ZIP_DEFLATED) as z:
-        z.write(SRC_PY, "studio_lighting/__init__.py")
-        z.write(README, "studio_lighting/README.md")
+    modules = sorted(n for n in os.listdir(SRC_DIR) if n.endswith(".py"))
+    sources = [(name, os.path.join(SRC_DIR, name)) for name in modules]
+    sources.append(("README.md", README))
 
-    with zipfile.ZipFile(ext_path, "w", zipfile.ZIP_DEFLATED) as z:
-        z.write(MANIFEST, "blender_manifest.toml")
-        z.write(SRC_PY, "__init__.py")
-        z.write(README, "README.md")
+    # Legacy zips need one top-level folder; extension zips need a flat root.
+    legacy = [("studio_lighting/" + name, path) for name, path in sources]
+    extension = [("blender_manifest.toml", MANIFEST)] + sources
 
-    # Sanity verify flat roots & exact code parity
-    src_hash = _sha256_short(open(SRC_PY, "rb").read())
-    with zipfile.ZipFile(legacy_path) as z:
-        assert z.namelist() == ["studio_lighting/__init__.py", "studio_lighting/README.md"], z.namelist()
-        assert _sha256_short(z.read("studio_lighting/__init__.py")) == src_hash
-    with zipfile.ZipFile(ext_path) as z:
-        assert z.namelist() == ["blender_manifest.toml", "__init__.py", "README.md"], z.namelist()
-        assert _sha256_short(z.read("__init__.py")) == src_hash
+    for zip_path, entries in ((legacy_path, legacy), (ext_path, extension)):
+        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
+            for arcname, path in entries:
+                z.write(path, arcname)
 
-    print(f"Packaged Smart Studio Lighting v{version} (src sha256={src_hash}):")
+    print(f"Packaged Smart Studio Lighting v{version} ({len(modules)} modules):")
     print(f"  Legacy:    {legacy_path} ({os.path.getsize(legacy_path)} B)")
     print(f"  Extension: {ext_path} ({os.path.getsize(ext_path)} B)")
     return legacy_path, ext_path
