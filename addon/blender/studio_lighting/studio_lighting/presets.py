@@ -1,5 +1,9 @@
 """Constants, dataclasses, curated studio presets, and custom JSON preset storage."""
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import hashlib
 import json
 import math
@@ -417,8 +421,8 @@ def get_custom_preset_dir(create: bool = False) -> str:
         res = bpy.utils.user_resource("CONFIG", path=CUSTOM_PRESET_DIR_NAME, create=create)
         if res:
             return res
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
     fallback = os.path.join(tempfile.gettempdir(), CUSTOM_PRESET_DIR_NAME)
     if create:
         os.makedirs(fallback, exist_ok=True)
@@ -652,8 +656,8 @@ def _apply_custom_preset_data(scene: Any, props: Any, data: Dict[str, Any]) -> N
         if "rotation_mode" in ov:
             try:
                 lobj.rotation_mode = str(ov["rotation_mode"])
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
         if "rotation_euler" in ov and len(ov["rotation_euler"]) == 3:
             lobj.rotation_euler = tuple(float(v) for v in ov["rotation_euler"])
         if "rotation_quaternion" in ov and len(ov["rotation_quaternion"]) == 4:
@@ -666,13 +670,13 @@ def _apply_custom_preset_data(scene: Any, props: Any, data: Dict[str, Any]) -> N
         if "view_transform" in s and s["view_transform"]:
             try:
                 scene.view_settings.view_transform = str(s["view_transform"])
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
         if "look" in s and s["look"]:
             try:
                 scene.view_settings.look = str(s["look"])
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
         if "exposure" in s:
             scene.view_settings.exposure = float(s["exposure"])
 

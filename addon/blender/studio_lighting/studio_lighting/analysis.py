@@ -1,5 +1,9 @@
 """Pure-math lighting calibration, texture/material sensing, and scene analysis."""
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import math
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -611,8 +615,8 @@ def _eval_math_op(op: str, a: float, b: float, c: float = 0.0) -> float:
             return abs(a)
         if op == "INVERSESQRT":
             return 1.0 / math.sqrt(max(1e-6, a))
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
     return a
 
 
@@ -1188,14 +1192,14 @@ def _bbox_for_unit(
                 ys.append(p.y)
                 zs.append(p.z)
             return (min(xs), min(ys), min(zs)), (max(xs), max(ys), max(zs))
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
     finally:
         if eval_obj is not None and mesh is not None:
             try:
                 eval_obj.to_mesh_clear()
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
     return _world_bbox_matrix(obj, world_mat)
 
 
@@ -1233,8 +1237,8 @@ def _analyze_materials(
             if eval_obj is not None and temp_mesh is not None:
                 try:
                     eval_obj.to_mesh_clear()
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
 
         if areas_by_idx:
             for idx, area in areas_by_idx.items():
@@ -1277,8 +1281,8 @@ def _get_view_forward_xy(context: Any, center: Sequence[float]) -> Tuple[Tuple[f
             cam_pos = view_inv.translation
             fwd = normalize_xy(center[0] - cam_pos.x, center[1] - cam_pos.y)
             return fwd, True
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
     return (0.0, 1.0), False
 
 

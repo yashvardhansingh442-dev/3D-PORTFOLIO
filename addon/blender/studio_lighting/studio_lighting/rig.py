@@ -1,5 +1,9 @@
 """Per-scene rig management, lights, cyclorama, auto camera, live updates, and previews."""
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import math
 import os
 import tempfile
@@ -464,13 +468,13 @@ def _clear_rig_objects(col: Any, scene: Any = None, keep_camera: bool = False) -
             # Evacuate user object safely to the scene's root collection — NEVER delete it!
             try:
                 col.objects.unlink(obj)
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
             if scene is not None and hasattr(scene, "collection") and obj.name not in scene.collection.objects:
                 try:
                     scene.collection.objects.link(obj)
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
             continue
         if keep_camera and obj.get(TAG_ROLE) == "CAMERA":
             continue
@@ -666,8 +670,8 @@ def _create_cyclorama(
     if mat_nt is None and hasattr(mat, "use_nodes"):
         try:
             mat.use_nodes = True
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
         mat_nt = getattr(mat, "node_tree", None)
     if mat_nt is not None:
         nt = mat_nt
@@ -841,8 +845,8 @@ def _clear_preview_collection() -> None:
         try:
             import bpy.utils.previews as previews
             previews.remove(_preview_collection)
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
         _preview_collection = None
 
 
@@ -884,28 +888,28 @@ def _restore_render_state(scene: Any, state: Dict[str, Any]) -> None:
     if "media_type" in state and hasattr(ims, "media_type"):
         try:
             ims.media_type = state["media_type"]
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
     try:
         ims.file_format = state["file_format"]
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
     try:
         ims.color_mode = state["color_mode"]
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
     try:
         ims.color_depth = state["color_depth"]
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
     try:
         scene.view_settings.view_transform = state["view_transform"]
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
     try:
         scene.view_settings.look = state["look"]
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
     scene.view_settings.exposure = state["exposure"]
 
     cycles = getattr(scene, "cycles", None)
@@ -974,14 +978,14 @@ def _measure_auto_exposure(scene: Any, target_luma: float = 0.22, samples: int =
         if img is not None:
             try:
                 bpy.data.images.remove(img)
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
         _restore_render_state(scene, state)
         try:
             if os.path.isfile(tmp_path):
                 os.remove(tmp_path)
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
 
 
 def _collect_managed_lights(scene: Any = None) -> List[Any]:

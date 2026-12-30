@@ -1,5 +1,9 @@
 """World HDRI environment shader, procedural studio dome, and color management."""
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import math
 import os
 from typing import Any, Optional, Tuple
@@ -26,8 +30,8 @@ def find_builtin_hdri_dir() -> Optional[str]:
             candidate = os.path.join(res, "studiolights", "world")
             if os.path.isdir(candidate):
                 return candidate
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
     return None
 
 
@@ -50,8 +54,8 @@ def _enable_world_nodes(world: Any) -> Any:
     if nt is None and hasattr(world, "use_nodes"):
         try:
             world.use_nodes = True
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
         nt = getattr(world, "node_tree", None)
     return nt
 
@@ -328,17 +332,17 @@ def _restore_original_color_mgmt(scene: Any, props: Any) -> None:
         if props.previous_view_transform:
             try:
                 vs.view_transform = props.previous_view_transform
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
         if props.previous_look:
             try:
                 vs.look = props.previous_look
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
         try:
             vs.exposure = float(props.previous_exposure)
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
     props.previous_view_transform = ""
     props.previous_look = ""
     props.previous_exposure = 0.0
@@ -386,8 +390,8 @@ def _configure_color_management(scene: Any, preset: PresetSpec) -> Tuple[str, st
 
     try:
         vs.exposure = float(preset.exposure)
-    except (TypeError, ValueError):
-        pass
+    except (TypeError, ValueError) as _exc:
+        logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
 
     return (applied_vt, applied_look)
 

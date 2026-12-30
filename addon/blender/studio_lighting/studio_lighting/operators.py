@@ -1,5 +1,9 @@
 """Blender operators for Smart Studio Lighting."""
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import json
 import os
 from typing import Any, List, Tuple
@@ -880,12 +884,12 @@ class STUDIO_LIGHT_OT_try_all_looks(bpy.types.Operator):
             # Restore exact pre-preview view settings and UI snapshot
             try:
                 scene.view_settings.view_transform = orig_view_settings[0]
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
             try:
                 scene.view_settings.look = orig_view_settings[1]
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
             scene.view_settings.exposure = orig_view_settings[2]
 
             props.preset = orig_preset
