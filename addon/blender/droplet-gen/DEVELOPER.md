@@ -171,7 +171,7 @@ The `Calculated Count` and the three `diag_*` properties are internal or read-on
 
 ```
 droplet-gen/
-├── main file/
+├── main-file/
 │   └── droplet_generator.py # the add-on (single file)
 ├── test/                    # unit and integration tests
 ├── stubs/                   # lightweight bpy / bmesh / mathutils stand-ins

@@ -11,7 +11,7 @@ Replace hand-placed droplets with a repeatable generator. [RED](../redbull-drink
 
 ## Tools
 - Python (`bpy`, `bmesh`, `mathutils`)
-- Blender and Cycles (add-on 1.4.1, tested on 5.2)
+- Blender and Cycles (add-on 1.4.8, tested on 5.2)
 - Source: [`droplet_generator.py`](../../addon/blender/droplet-gen/main-file/droplet_generator.py)
 
 ## Main settings

@@ -53,6 +53,7 @@ bl_info = {
 
 import hashlib
 import json
+import logging
 import math
 import os
 import re

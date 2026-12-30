@@ -21,6 +21,7 @@ bl_info = {
 
 import hashlib
 import json
+import logging
 import math
 import os
 import re
@@ -46,6 +47,10 @@ from mathutils import Euler, Matrix, Vector
 # ---------------------------------------------------------------------------
 # Module: studio_lighting/presets.py
 # ---------------------------------------------------------------------------
+
+logger = logging.getLogger(__name__)
+
+
 
 RIG_COLLECTION_NAME = "Studio_Light_Rig"
 TARGET_NAME = "StudioLight_Target"
@@ -453,8 +458,8 @@ def get_custom_preset_dir(create: bool = False) -> str:
         res = bpy.utils.user_resource("CONFIG", path=CUSTOM_PRESET_DIR_NAME, create=create)
         if res:
             return res
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
     fallback = os.path.join(tempfile.gettempdir(), CUSTOM_PRESET_DIR_NAME)
     if create:
         os.makedirs(fallback, exist_ok=True)
@@ -685,8 +690,8 @@ def _apply_custom_preset_data(scene: Any, props: Any, data: Dict[str, Any]) -> N
         if "rotation_mode" in ov:
             try:
                 lobj.rotation_mode = str(ov["rotation_mode"])
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
         if "rotation_euler" in ov and len(ov["rotation_euler"]) == 3:
             lobj.rotation_euler = tuple(float(v) for v in ov["rotation_euler"])
         if "rotation_quaternion" in ov and len(ov["rotation_quaternion"]) == 4:
@@ -699,19 +704,24 @@ def _apply_custom_preset_data(scene: Any, props: Any, data: Dict[str, Any]) -> N
         if "view_transform" in s and s["view_transform"]:
             try:
                 scene.view_settings.view_transform = str(s["view_transform"])
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
         if "look" in s and s["look"]:
             try:
                 scene.view_settings.look = str(s["look"])
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
         if "exposure" in s:
             scene.view_settings.exposure = float(s["exposure"])
 
 # ---------------------------------------------------------------------------
 # Module: studio_lighting/analysis.py
 # ---------------------------------------------------------------------------
+
+logger = logging.getLogger(__name__)
+
+
+
 
 def srgb_to_linear_channel(c: float) -> float:
     """Convert a single sRGB channel in [0, 1] to linear RGB."""
@@ -1308,8 +1318,8 @@ def _eval_math_op(op: str, a: float, b: float, c: float = 0.0) -> float:
             return abs(a)
         if op == "INVERSESQRT":
             return 1.0 / math.sqrt(max(1e-6, a))
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
     return a
 
 
@@ -1885,14 +1895,14 @@ def _bbox_for_unit(
                 ys.append(p.y)
                 zs.append(p.z)
             return (min(xs), min(ys), min(zs)), (max(xs), max(ys), max(zs))
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
     finally:
         if eval_obj is not None and mesh is not None:
             try:
                 eval_obj.to_mesh_clear()
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
     return _world_bbox_matrix(obj, world_mat)
 
 
@@ -1930,8 +1940,8 @@ def _analyze_materials(
             if eval_obj is not None and temp_mesh is not None:
                 try:
                     eval_obj.to_mesh_clear()
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
 
         if areas_by_idx:
             for idx, area in areas_by_idx.items():
@@ -1974,8 +1984,8 @@ def _get_view_forward_xy(context: Any, center: Sequence[float]) -> Tuple[Tuple[f
             cam_pos = view_inv.translation
             fwd = normalize_xy(center[0] - cam_pos.x, center[1] - cam_pos.y)
             return fwd, True
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
     return (0.0, 1.0), False
 
 
@@ -2295,6 +2305,12 @@ def _store_report(
 # Module: studio_lighting/world.py
 # ---------------------------------------------------------------------------
 
+logger = logging.getLogger(__name__)
+
+
+
+
+
 def find_builtin_hdri_dir() -> Optional[str]:
     """Locate Blender's bundled studio HDRI directory if available."""
     try:
@@ -2303,8 +2319,8 @@ def find_builtin_hdri_dir() -> Optional[str]:
             candidate = os.path.join(res, "studiolights", "world")
             if os.path.isdir(candidate):
                 return candidate
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
     return None
 
 
@@ -2327,8 +2343,8 @@ def _enable_world_nodes(world: Any) -> Any:
     if nt is None and hasattr(world, "use_nodes"):
         try:
             world.use_nodes = True
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
         nt = getattr(world, "node_tree", None)
     return nt
 
@@ -2603,17 +2619,17 @@ def _restore_original_color_mgmt(scene: Any, props: Any) -> None:
         if props.previous_view_transform:
             try:
                 vs.view_transform = props.previous_view_transform
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
         if props.previous_look:
             try:
                 vs.look = props.previous_look
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
         try:
             vs.exposure = float(props.previous_exposure)
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
     props.previous_view_transform = ""
     props.previous_look = ""
     props.previous_exposure = 0.0
@@ -2661,14 +2677,19 @@ def _configure_color_management(scene: Any, preset: PresetSpec) -> Tuple[str, st
 
     try:
         vs.exposure = float(preset.exposure)
-    except (TypeError, ValueError):
-        pass
+    except (TypeError, ValueError) as _exc:
+        logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
 
     return (applied_vt, applied_look)
 
 # ---------------------------------------------------------------------------
 # Module: studio_lighting/rig.py
 # ---------------------------------------------------------------------------
+
+logger = logging.getLogger(__name__)
+
+
+
 
 def compute_auto_camera_pose(
     bbox_min: Sequence[float],
@@ -3089,13 +3110,13 @@ def _clear_rig_objects(col: Any, scene: Any = None, keep_camera: bool = False) -
             # Evacuate user object safely to the scene's root collection — NEVER delete it!
             try:
                 col.objects.unlink(obj)
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
             if scene is not None and hasattr(scene, "collection") and obj.name not in scene.collection.objects:
                 try:
                     scene.collection.objects.link(obj)
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
             continue
         if keep_camera and obj.get(TAG_ROLE) == "CAMERA":
             continue
@@ -3291,8 +3312,8 @@ def _create_cyclorama(
     if mat_nt is None and hasattr(mat, "use_nodes"):
         try:
             mat.use_nodes = True
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
         mat_nt = getattr(mat, "node_tree", None)
     if mat_nt is not None:
         nt = mat_nt
@@ -3466,8 +3487,8 @@ def _clear_preview_collection() -> None:
         try:
             import bpy.utils.previews as previews
             previews.remove(_preview_collection)
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
         _preview_collection = None
 
 
@@ -3509,28 +3530,28 @@ def _restore_render_state(scene: Any, state: Dict[str, Any]) -> None:
     if "media_type" in state and hasattr(ims, "media_type"):
         try:
             ims.media_type = state["media_type"]
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
     try:
         ims.file_format = state["file_format"]
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
     try:
         ims.color_mode = state["color_mode"]
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
     try:
         ims.color_depth = state["color_depth"]
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
     try:
         scene.view_settings.view_transform = state["view_transform"]
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
     try:
         scene.view_settings.look = state["look"]
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
     scene.view_settings.exposure = state["exposure"]
 
     cycles = getattr(scene, "cycles", None)
@@ -3599,14 +3620,14 @@ def _measure_auto_exposure(scene: Any, target_luma: float = 0.22, samples: int =
         if img is not None:
             try:
                 bpy.data.images.remove(img)
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
         _restore_render_state(scene, state)
         try:
             if os.path.isfile(tmp_path):
                 os.remove(tmp_path)
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
 
 
 def _collect_managed_lights(scene: Any = None) -> List[Any]:
@@ -3722,6 +3743,11 @@ def _restore_pre_solo_states(props: Any, scene: Any = None) -> None:
 # ---------------------------------------------------------------------------
 # Module: studio_lighting/operators.py
 # ---------------------------------------------------------------------------
+
+logger = logging.getLogger(__name__)
+
+
+
 
 class STUDIO_LIGHT_OT_setup(bpy.types.Operator):
     """Analyze the scene and build a calibrated studio lighting rig + HDRI in one click"""
@@ -4537,12 +4563,12 @@ class STUDIO_LIGHT_OT_try_all_looks(bpy.types.Operator):
             # Restore exact pre-preview view settings and UI snapshot
             try:
                 scene.view_settings.view_transform = orig_view_settings[0]
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
             try:
                 scene.view_settings.look = orig_view_settings[1]
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("Ignored %s: %s", type(_exc).__name__, _exc)
             scene.view_settings.exposure = orig_view_settings[2]
 
             props.preset = orig_preset
