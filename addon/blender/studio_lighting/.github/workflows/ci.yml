@@ -21,6 +21,9 @@ jobs:
       - name: Run Droplet Generator tests
         working-directory: addon/blender/droplet-gen
         run: python -m pytest test -q
+      - name: Verify main-file is in sync with package
+        working-directory: addon/blender/studio-lighting
+        run: python scripts/build_main_file.py --check
       - name: Run Smart Studio Lighting unit tests
         working-directory: addon/blender/studio-lighting
         run: python -m pytest test -q
@@ -60,3 +63,7 @@ jobs:
         run: |
           blender --background --factory-startup --python-expr "import bpy; res = bpy.ops.extensions.package_install_files(filepath='dist/studio-lighting-extension.zip', repo='user_default', enable_on_install=True); assert res == {'FINISHED'}, res; assert 'bl_ext.user_default.studio_lighting' in bpy.context.preferences.addons"
           blender --background --factory-startup --python test/test_blender_bpy.py
+      - name: Verify standalone main-file registers in Blender
+        working-directory: addon/blender/studio-lighting
+        run: |
+          blender --background --factory-startup --python-expr "import importlib.util, bpy; spec = importlib.util.spec_from_file_location('sl_main', 'main-file/studio_lighting.py'); mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod); mod.register(); assert hasattr(bpy.types.Scene, 'studio_light_props'); assert hasattr(bpy.types.Object, 'sl_exposure_stops'); mod.unregister(); assert not hasattr(bpy.types.Scene, 'studio_light_props')"

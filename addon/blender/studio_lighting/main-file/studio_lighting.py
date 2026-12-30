@@ -4,6 +4,9 @@ Analyzes scene geometry scale, subject proportions, camera framing, and material
 properties (metallic, glass/transmissive, roughness, albedo luminance) to place
 physically calibrated studio lights, balanced HDRI / procedural world lighting,
 optional cyclorama backdrop, and color management in a single click.
+
+NOTE: Generated from the `studio_lighting/` package by `scripts/build_main_file.py`.
+Edit the package modules and re-run that script to keep this file in sync.
 """
 
 bl_info = {
@@ -16,6 +19,7 @@ bl_info = {
     "category": "Lighting",
 }
 
+import hashlib
 import json
 import math
 import os
@@ -29,16 +33,18 @@ import bmesh
 import bpy
 from bpy.props import (
     BoolProperty,
+    CollectionProperty,
     EnumProperty,
     FloatProperty,
     FloatVectorProperty,
+    IntProperty,
     PointerProperty,
     StringProperty,
 )
 from mathutils import Euler, Matrix, Vector
 
 # ---------------------------------------------------------------------------
-# Constants & Identifiers
+# Module: studio_lighting/presets.py
 # ---------------------------------------------------------------------------
 
 RIG_COLLECTION_NAME = "Studio_Light_Rig"
@@ -59,6 +65,8 @@ TAG_BASE_SIZE_X = "sl_base_size_x"
 TAG_BASE_SIZE_Y = "sl_base_size_y"
 TAG_BASE_COLOR = "sl_base_color"
 TAG_PRE_SOLO_MUTED = "sl_pre_solo_muted"
+TAG_PRODUCT_KEY = "sl_product_key"
+TAG_EXPOSURE_STOPS = "sl_exposure_stops"
 
 CUSTOM_PRESET_SCHEMA = 1
 CUSTOM_PRESET_DIR_NAME = "studio_lighting_presets"
@@ -74,10 +82,6 @@ BUILTIN_HDRI_FILES = (
     "sunrise.exr",
     "sunset.exr",
 )
-
-# ---------------------------------------------------------------------------
-# Data Structures (Pure Python — easily unit-tested without Blender)
-# ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -173,10 +177,6 @@ class SceneReport:
     estimated_key_watts: float = 0.0
     summary_text: str = ""
 
-
-# ---------------------------------------------------------------------------
-# Curated Studio Presets
-# ---------------------------------------------------------------------------
 
 PRESETS: Dict[str, PresetSpec] = {
     "SHOWREEL_MASTER": PresetSpec(
@@ -336,174 +336,6 @@ CAMERA_ANGLE_SPECS: Dict[str, Tuple[float, float]] = {
 }
 
 
-def compute_auto_camera_pose(
-    bbox_min: Sequence[float],
-    bbox_max: Sequence[float],
-    angle: str = "THREE_QUARTER",
-    lens_mm: float = 85.0,
-    sensor_width_mm: float = 36.0,
-    aspect_ratio: float = 16.0 / 9.0,
-    margin: float = 1.22,
-) -> Tuple[Tuple[float, float, float], Tuple[float, float, float], float]:
-    """Compute a camera position that fits the given AABB cleanly in frame.
-
-    Returns (cam_location, target_center, distance).
-    Uses exact projected extents of all 8 bounding-box corners onto the
-    camera's right, up, and view axes so tall, wide, and compact subjects
-    all fit inside the frame with the requested margin.
-    """
-    az_deg, el_deg = CAMERA_ANGLE_SPECS.get(angle, CAMERA_ANGLE_SPECS["THREE_QUARTER"])
-    az = math.radians(az_deg)
-    el = math.radians(el_deg)
-
-    cx = (float(bbox_min[0]) + float(bbox_max[0])) * 0.5
-    cy = (float(bbox_min[1]) + float(bbox_max[1])) * 0.5
-    cz = (float(bbox_min[2]) + float(bbox_max[2])) * 0.5
-
-    # Direction vector from target toward camera (FRONT sits on -Y looking toward +Y)
-    cos_el = math.cos(el)
-    dir_x = math.sin(az) * cos_el
-    dir_y = -math.cos(az) * cos_el
-    dir_z = math.sin(el)
-
-    # Forward axis points from camera -> target
-    fx, fy, fz = -dir_x, -dir_y, -dir_z
-
-    # Right = forward x world_up(0, 0, 1) = (fy, -fx, 0)
-    rx, ry = fy, -fx
-    rlen = math.hypot(rx, ry)
-    if rlen < 1e-6:
-        rx, ry, rz = 1.0, 0.0, 0.0
-    else:
-        rx, ry, rz = rx / rlen, ry / rlen, 0.0
-
-    # Up = right x forward
-    ux = ry * fz - rz * fy
-    uy = rz * fx - rx * fz
-    uz = rx * fy - ry * fx
-
-    # Project all 8 AABB corners relative to center
-    xs = (float(bbox_min[0]), float(bbox_max[0]))
-    ys = (float(bbox_min[1]), float(bbox_max[1]))
-    zs = (float(bbox_min[2]), float(bbox_max[2]))
-    half_w = 0.0
-    half_h = 0.0
-    half_d = 0.0
-    for x in xs:
-        for y in ys:
-            for z in zs:
-                px, py, pz = x - cx, y - cy, z - cz
-                proj_r = abs(px * rx + py * ry + pz * rz)
-                proj_u = abs(px * ux + py * uy + pz * uz)
-                proj_f = px * dir_x + py * dir_y + pz * dir_z  # toward camera
-                half_w = max(half_w, proj_r)
-                half_h = max(half_h, proj_u)
-                half_d = max(half_d, proj_f)
-
-    half_w = max(0.005, half_w) * max(1.0, float(margin))
-    half_h = max(0.005, half_h) * max(1.0, float(margin))
-
-    lens = max(10.0, float(lens_mm))
-    sensor_w = max(10.0, float(sensor_width_mm))
-    aspect = max(0.25, float(aspect_ratio))
-    sensor_h = sensor_w / aspect
-
-    tan_hfov = (sensor_w * 0.5) / lens
-    tan_vfov = (sensor_h * 0.5) / lens
-
-    dist_w = half_w / max(1e-4, tan_hfov)
-    dist_h = half_h / max(1e-4, tan_vfov)
-    distance = max(dist_w, dist_h) + half_d
-    distance = max(0.05, distance)
-
-    cam_loc = (cx + dir_x * distance, cy + dir_y * distance, cz + dir_z * distance)
-    return (cam_loc, (cx, cy, cz), distance)
-
-
-def _save_original_camera(scene: Any, props: Any) -> None:
-    """Save the user's original active camera once before creating StudioLight_Camera."""
-    if props.has_saved_camera:
-        return
-    props.has_saved_camera = True
-    cur = getattr(scene, "camera", None)
-    if cur is not None and not cur.get(TAG_HELPER, False):
-        props.previous_camera = cur
-    else:
-        props.previous_camera = None
-
-
-def _restore_original_camera(scene: Any, props: Any) -> None:
-    """Restore this scene's original active camera and clean up its managed camera datablock."""
-    rig_cam = _get_rig_camera(scene)
-    rig_cam_data = getattr(rig_cam, "data", None) if rig_cam is not None else None
-    props.rig_camera = None
-    if props.has_saved_camera:
-        cur = getattr(scene, "camera", None)
-        if cur is None or (cur == rig_cam) or bool(cur.get(TAG_HELPER, False)):
-            prev = props.previous_camera
-            if prev is not None and prev.name in bpy.data.objects:
-                scene.camera = prev
-            else:
-                scene.camera = None
-        props.previous_camera = None
-        props.has_saved_camera = False
-
-    if rig_cam_data is not None and getattr(rig_cam_data, "users", 1) == 0:
-        bpy.data.cameras.remove(rig_cam_data)
-
-
-def _create_or_update_auto_camera(context: Any, scene: Any, props: Any, report: SceneReport) -> Any:
-    """Create or reposition this scene's managed StudioLight_Camera inside its rig collection."""
-    _save_original_camera(scene, props)
-    col = _get_or_create_rig_collection(scene)
-
-    render = scene.render
-    res_x = max(1.0, float(render.resolution_x))
-    res_y = max(1.0, float(render.resolution_y))
-    asp_x = float(getattr(render, "pixel_aspect_x", 1.0))
-    asp_y = float(getattr(render, "pixel_aspect_y", 1.0))
-    aspect = (res_x * asp_x) / max(1.0, res_y * asp_y)
-
-    cam_obj = _get_rig_camera(scene)
-    if cam_obj is None or cam_obj.type != "CAMERA":
-        cam_data = bpy.data.cameras.new(CAMERA_NAME)
-        cam_obj = bpy.data.objects.new(CAMERA_NAME, cam_data)
-        cam_obj[TAG_HELPER] = True
-        cam_obj[TAG_ROLE] = "CAMERA"
-        col.objects.link(cam_obj)
-    elif cam_obj.name not in col.objects:
-        col.objects.link(cam_obj)
-    props.rig_camera = cam_obj
-
-    cam_data = cam_obj.data
-    cam_data.lens = float(props.camera_lens_mm)
-    sensor_w = float(getattr(cam_data, "sensor_width", 36.0))
-    cam_loc, target_pt, dist = compute_auto_camera_pose(
-        report.bbox_min,
-        report.bbox_max,
-        angle=props.camera_angle,
-        lens_mm=props.camera_lens_mm,
-        sensor_width_mm=sensor_w,
-        aspect_ratio=aspect,
-        margin=props.camera_margin,
-    )
-
-    cam_obj.location = cam_loc
-    direction = Vector(target_pt) - Vector(cam_loc)
-    if direction.length > 1e-6:
-        cam_obj.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
-
-    # Keep clip planes comfortable across macro to large scales
-    cam_data.clip_start = max(0.001, min(0.1, dist * 0.01))
-    cam_data.clip_end = max(100.0, dist * 20.0)
-
-    scene.camera = cam_obj
-    view_layer = getattr(context, "view_layer", None)
-    if view_layer is not None and hasattr(view_layer, "update"):
-        view_layer.update()
-    return cam_obj
-
-
 PRESET_ENUM_ITEMS = [
     ("AUTO", "Auto (Sense Scene)", "Automatically choose the best lighting preset for this scene"),
     ("SHOWREEL_MASTER", "Showreel Master", PRESETS["SHOWREEL_MASTER"].description),
@@ -535,10 +367,351 @@ BUILTIN_HDRI_ENUM_ITEMS = [
 ]
 
 
+def slugify_preset_name(name: str) -> str:
+    """Convert a human preset name into a safe filename slug.
+
+    When the name contains non-English (non-ASCII) characters, appends a short
+    SHA-256 hash of the full stripped name so distinct names never collide.
+    """
+    clean = (name or "").strip()
+    ascii_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", clean.lower()).strip("_")
+    base = ascii_slug or "custom_preset"
+    if any(ord(ch) > 127 for ch in clean):
+        short_hash = hashlib.sha256(clean.encode("utf-8")).hexdigest()[:8]
+        return f"{base}_{short_hash}"
+    return base
+
+
+def resolve_unique_preset_path(preset_dir: str, name: str, overwrite: bool = False) -> Tuple[str, str]:
+    """Return a collision-safe (slug, filepath) inside `preset_dir`.
+
+    When `overwrite=False`, distinct names that normalize to the same slug
+    (e.g. 'Look A!' vs 'Look A?') or repeated saves receive numeric suffixes
+    (`look_a.json`, `look_a_2.json`, ...) so no preset is silently overwritten.
+    """
+    base_slug = slugify_preset_name(name)
+    if overwrite:
+        return base_slug, os.path.join(preset_dir, f"{base_slug}.json")
+
+    candidate = base_slug
+    path = os.path.join(preset_dir, f"{candidate}.json")
+    idx = 2
+    while os.path.exists(path):
+        candidate = f"{base_slug}_{idx}"
+        path = os.path.join(preset_dir, f"{candidate}.json")
+        idx += 1
+    return candidate, path
+
+
+def serialize_custom_preset(
+    name: str,
+    settings: Dict[str, Any],
+    lights: Sequence[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Build a versioned, JSON-serializable custom preset dictionary."""
+    clean_name = (name or "Custom Look").strip()
+    return {
+        "schema_version": CUSTOM_PRESET_SCHEMA,
+        "name": clean_name,
+        "settings": dict(settings),
+        "lights": [dict(lt) for lt in lights],
+    }
+
+
+def deserialize_custom_preset(raw: Any) -> Dict[str, Any]:
+    """Validate and normalize a custom preset loaded from JSON text or a dict."""
+    data = json.loads(raw) if isinstance(raw, str) else raw
+    if not isinstance(data, dict):
+        raise ValueError("Preset must be a JSON object.")
+    name = str(data.get("name", "")).strip()
+    if not name:
+        raise ValueError("Preset is missing a 'name' field.")
+    settings = data.get("settings")
+    if not isinstance(settings, dict):
+        raise ValueError("Preset is missing a 'settings' object.")
+    lights = data.get("lights", [])
+    if not isinstance(lights, list):
+        raise ValueError("Preset 'lights' field must be a list.")
+    return {
+        "schema_version": int(data.get("schema_version", CUSTOM_PRESET_SCHEMA)),
+        "name": name,
+        "settings": settings,
+        "lights": lights,
+    }
+
+
+
 # ---------------------------------------------------------------------------
-# Pure-Math Helpers (Unit-Testable Without Blender)
+# Custom Preset Directory & Active Rig Capture / Apply
 # ---------------------------------------------------------------------------
 
+_custom_preset_enum_cache: List[Tuple[str, str, str]] = []
+
+def get_custom_preset_dir(create: bool = False) -> str:
+    """Return user directory for saved Smart Studio Lighting JSON presets."""
+    try:
+        res = bpy.utils.user_resource("CONFIG", path=CUSTOM_PRESET_DIR_NAME, create=create)
+        if res:
+            return res
+    except Exception:
+        pass
+    fallback = os.path.join(tempfile.gettempdir(), CUSTOM_PRESET_DIR_NAME)
+    if create:
+        os.makedirs(fallback, exist_ok=True)
+    return fallback
+
+
+def get_preview_dir(create: bool = True) -> str:
+    """Return directory for Try All Looks thumbnails and contact sheet."""
+    fallback = os.path.join(tempfile.gettempdir(), PREVIEW_DIR_NAME)
+    if create:
+        os.makedirs(fallback, exist_ok=True)
+    return fallback
+
+
+def list_custom_presets() -> List[Tuple[str, str, str]]:
+    """Return sorted list of (slug, display_name, filepath) for saved custom presets."""
+    pdir = get_custom_preset_dir(create=False)
+    if not os.path.isdir(pdir):
+        return []
+    found: List[Tuple[str, str, str]] = []
+    for fn in sorted(os.listdir(pdir)):
+        if not fn.lower().endswith(".json"):
+            continue
+        fp = os.path.join(pdir, fn)
+        slug = os.path.splitext(fn)[0]
+        label = slug.replace("_", " ").title()
+        try:
+            with open(fp, "r", encoding="utf-8") as f:
+                data = deserialize_custom_preset(f.read())
+                label = data["name"]
+        except Exception:
+            continue
+        found.append((slug, label, fp))
+    return found
+
+
+def _custom_preset_enum_items(_self: Any, _context: Any) -> List[Tuple[str, str, str]]:
+    global _custom_preset_enum_cache
+    entries = list_custom_presets()
+    if not entries:
+        _custom_preset_enum_cache = [("__NONE__", "(No Saved Presets)", "Save a custom preset first")]
+    else:
+        seen_labels: Dict[str, int] = {}
+        items: List[Tuple[str, str, str]] = []
+        for slug, label, _ in entries:
+            count = seen_labels.get(label, 0) + 1
+            seen_labels[label] = count
+            display = label if count == 1 else f"{label} ({count})"
+            items.append((slug, display, f"Load custom preset '{display}' ({slug}.json)"))
+        _custom_preset_enum_cache = items
+    return _custom_preset_enum_cache
+
+
+def _capture_current_preset_data(scene: Any, props: Any, name: str) -> Dict[str, Any]:
+    """Capture settings, camera framing, and per-light overrides/transforms from the active rig."""
+    target = _get_rig_target(scene)
+    tgt_loc = tuple(target.location) if target is not None else (0.0, 0.0, 0.0)
+    rig_cam = _get_rig_camera(scene)
+
+    settings = {
+        "preset": props.active_preset_key or props.preset,
+        "intensity_mult": float(props.intensity_mult),
+        "contrast": float(props.contrast),
+        "warmth": float(props.warmth),
+        "hdri_mode": props.hdri_mode,
+        "builtin_hdri": props.builtin_hdri,
+        "custom_hdri_path": props.custom_hdri_path,
+        "hdri_strength_mult": float(props.hdri_strength_mult),
+        "hdri_rotation": float(props.hdri_rotation),
+        "use_camera_bg_override": bool(props.use_camera_bg_override),
+        "camera_bg_color_manual": bool(props.camera_bg_color_manual),
+        "camera_bg_color": list(props.camera_bg_color),
+        "add_backdrop": bool(props.add_backdrop),
+        "backdrop_color_manual": bool(props.backdrop_color_manual),
+        "backdrop_color": list(props.backdrop_color),
+        "camera_angle": str(props.camera_angle),
+        "camera_lens_mm": float(props.camera_lens_mm),
+        "camera_margin": float(props.camera_margin),
+        "has_auto_camera": bool(rig_cam is not None),
+        "view_transform": str(scene.view_settings.view_transform),
+        "look": str(scene.view_settings.look),
+        "exposure": float(scene.view_settings.exposure),
+    }
+    lights: List[Dict[str, Any]] = []
+    for lobj in _collect_managed_lights(scene):
+        ldata = lobj.data
+        cur_col = [float(ldata.color[0]), float(ldata.color[1]), float(ldata.color[2])]
+        last_col = lobj.get("sl_last_applied_color")
+        is_manual = bool(lobj.get("sl_color_manual", False))
+        if last_col is not None and not _colors_close(cur_col, last_col):
+            is_manual = True
+        rel_loc = [
+            float(lobj.location[0]) - float(tgt_loc[0]),
+            float(lobj.location[1]) - float(tgt_loc[1]),
+            float(lobj.location[2]) - float(tgt_loc[2]),
+        ]
+        entry: Dict[str, Any] = {
+            "role": str(lobj.get(TAG_ROLE, lobj.name)),
+            "energy": float(ldata.energy),
+            "color": cur_col,
+            "color_manual": is_manual,
+            "base_color": list(lobj.get(TAG_BASE_COLOR, (1.0, 1.0, 1.0))),
+            "kelvin": float(lobj.get("sl_kelvin", 5500.0)),
+            "muted": bool(lobj.hide_render),
+            "size_x": float(ldata.size),
+            "rel_location": rel_loc,
+            "rotation_mode": str(lobj.rotation_mode),
+            "rotation_euler": [float(v) for v in lobj.rotation_euler],
+            "rotation_quaternion": [float(v) for v in lobj.rotation_quaternion],
+            "scale": [float(v) for v in lobj.scale],
+        }
+        if hasattr(ldata, "size_y"):
+            entry["size_y"] = float(ldata.size_y)
+        if hasattr(ldata, "spread"):
+            entry["spread_deg"] = math.degrees(float(ldata.spread))
+        lights.append(entry)
+    return serialize_custom_preset(name, settings, lights)
+
+
+def _apply_custom_preset_data(scene: Any, props: Any, data: Dict[str, Any]) -> None:
+    """Apply deserialized custom preset settings, camera framing, and per-light overrides.
+
+    Fully backwards-compatible with older JSON presets missing transform or camera fields.
+    """
+    s = data["settings"]
+    base_key = s.get("preset", "SOFT_PRODUCT")
+    if base_key in PRESETS:
+        props.preset = base_key
+    elif base_key == "AUTO":
+        props.preset = "AUTO"
+
+    # Sync last_*_applied BEFORE setting sliders so live update callbacks don't clobber overrides
+    if "intensity_mult" in s:
+        props.last_intensity_applied = float(s["intensity_mult"])
+    if "contrast" in s:
+        props.last_contrast_applied = float(s["contrast"])
+    if "warmth" in s:
+        props.last_warmth_applied = float(s["warmth"])
+
+    # Set scalar fields safely
+    for key in (
+        "intensity_mult",
+        "contrast",
+        "warmth",
+        "hdri_strength_mult",
+        "hdri_rotation",
+    ):
+        if key in s:
+            setattr(props, key, float(s[key]))
+    for key in ("hdri_mode", "builtin_hdri", "custom_hdri_path"):
+        if key in s:
+            setattr(props, key, str(s[key]))
+    for key in (
+        "use_camera_bg_override",
+        "camera_bg_color_manual",
+        "add_backdrop",
+        "backdrop_color_manual",
+    ):
+        if key in s:
+            setattr(props, key, bool(s[key]))
+    if "camera_bg_color" in s and len(s["camera_bg_color"]) == 3:
+        props.camera_bg_color = tuple(float(c) for c in s["camera_bg_color"])
+    if "backdrop_color" in s and len(s["backdrop_color"]) == 3:
+        props.backdrop_color = tuple(float(c) for c in s["backdrop_color"])
+
+    # Restore camera framing settings if present in preset (backwards-compatible)
+    has_cam_fields = any(k in s for k in ("camera_angle", "camera_lens_mm", "camera_margin"))
+    if "camera_angle" in s and s["camera_angle"] in CAMERA_ANGLE_SPECS:
+        props.camera_angle = str(s["camera_angle"])
+    if "camera_lens_mm" in s:
+        props.camera_lens_mm = float(s["camera_lens_mm"])
+    if "camera_margin" in s:
+        props.camera_margin = float(s["camera_margin"])
+
+    # Rebuild rig first using base preset settings (ignore keep_light_positions when loading a preset)
+    orig_keep = bool(getattr(props, "keep_light_positions", False))
+    try:
+        props.keep_light_positions = False
+        bpy.ops.studio_light.setup()
+    finally:
+        props.keep_light_positions = orig_keep
+
+    # Re-frame auto camera if preset saved camera settings and either had an auto camera or one exists
+    if has_cam_fields and (bool(s.get("has_auto_camera", False)) or _get_rig_camera(scene) is not None):
+        bpy.ops.studio_light.frame_camera()
+
+    # Then apply exact per-light overrides and relative transforms by role
+    target = _get_rig_target(scene)
+    tgt_loc = tuple(target.location) if target is not None else (0.0, 0.0, 0.0)
+    by_role = {str(lt.get("role", "")): lt for lt in data.get("lights", [])}
+    _restore_pre_solo_states(props, scene)
+    for lobj in _collect_managed_lights(scene):
+        role = str(lobj.get(TAG_ROLE, ""))
+        if role not in by_role:
+            continue
+        ov = by_role[role]
+        ldata = lobj.data
+        if "energy" in ov:
+            ldata.energy = max(0.0, float(ov["energy"]))
+            lobj[TAG_KEY_RATIO] = max(0.0, float(ov["energy"])) / max(1e-4, float(props.intensity_mult))
+        if "kelvin" in ov:
+            lobj["sl_kelvin"] = float(ov["kelvin"])
+        if "base_color" in ov and len(ov["base_color"]) == 3:
+            lobj[TAG_BASE_COLOR] = [float(c) for c in ov["base_color"]]
+        if "color" in ov and len(ov["color"]) == 3:
+            col_tup = tuple(max(0.0, float(c)) for c in ov["color"])
+            ldata.color = col_tup
+            lobj["sl_last_applied_color"] = list(col_tup)
+            lobj["sl_color_manual"] = bool(ov.get("color_manual", True))
+        if "size_x" in ov:
+            ldata.size = max(0.01, float(ov["size_x"]))
+        if "size_y" in ov and hasattr(ldata, "size_y"):
+            ldata.size_y = max(0.01, float(ov["size_y"]))
+        if "spread_deg" in ov and hasattr(ldata, "spread"):
+            ldata.spread = math.radians(max(10.0, min(180.0, float(ov["spread_deg"]))))
+        if "muted" in ov:
+            muted = bool(ov["muted"])
+            lobj.hide_viewport = muted
+            lobj.hide_render = muted
+        # Restore relative light transform if present (old JSONs without these skip cleanly)
+        if "rel_location" in ov and len(ov["rel_location"]) == 3:
+            rl = ov["rel_location"]
+            lobj.location = (
+                float(tgt_loc[0]) + float(rl[0]),
+                float(tgt_loc[1]) + float(rl[1]),
+                float(tgt_loc[2]) + float(rl[2]),
+            )
+        if "rotation_mode" in ov:
+            try:
+                lobj.rotation_mode = str(ov["rotation_mode"])
+            except Exception:
+                pass
+        if "rotation_euler" in ov and len(ov["rotation_euler"]) == 3:
+            lobj.rotation_euler = tuple(float(v) for v in ov["rotation_euler"])
+        if "rotation_quaternion" in ov and len(ov["rotation_quaternion"]) == 4:
+            lobj.rotation_quaternion = tuple(float(v) for v in ov["rotation_quaternion"])
+        if "scale" in ov and len(ov["scale"]) == 3:
+            lobj.scale = tuple(float(v) for v in ov["scale"])
+
+    if "view_transform" in s or "look" in s or "exposure" in s:
+        _save_original_color_mgmt(scene, props)
+        if "view_transform" in s and s["view_transform"]:
+            try:
+                scene.view_settings.view_transform = str(s["view_transform"])
+            except Exception:
+                pass
+        if "look" in s and s["look"]:
+            try:
+                scene.view_settings.look = str(s["look"])
+            except Exception:
+                pass
+        if "exposure" in s:
+            scene.view_settings.exposure = float(s["exposure"])
+
+# ---------------------------------------------------------------------------
+# Module: studio_lighting/analysis.py
+# ---------------------------------------------------------------------------
 
 def srgb_to_linear_channel(c: float) -> float:
     """Convert a single sRGB channel in [0, 1] to linear RGB."""
@@ -584,6 +757,19 @@ def compute_light_power(
     """
     d = max(0.01, float(distance))
     return max(0.0, float(irradiance) * math.pi * d * d * float(exposure_comp) * float(intensity_mult))
+
+
+def compute_stop_scaled_power(
+    base_power: float,
+    stops: float,
+    intensity_mult: float = 1.0,
+) -> float:
+    """Compute non-compounding light power from base watts and exposure offset in stops.
+
+    Always evaluates `base_power * (2 ** stops) * intensity_mult` so adjusting
+    the offset repeatedly never compounds rounding or previous values.
+    """
+    return max(0.0, float(base_power) * (2.0 ** float(stops)) * float(intensity_mult))
 
 
 def apply_warmth_and_tint(
@@ -813,75 +999,6 @@ def format_watts(watts: float) -> str:
     return f"{watts:.0f} W"
 
 
-# ---------------------------------------------------------------------------
-# Phase 4 Pure-Python Helpers (Presets, Auto-Exposure, Contact Sheet)
-# ---------------------------------------------------------------------------
-
-
-def slugify_preset_name(name: str) -> str:
-    """Convert a human preset name into a safe filename slug."""
-    s = re.sub(r"[^a-zA-Z0-9_-]+", "_", (name or "").strip().lower()).strip("_")
-    return s or "custom_preset"
-
-
-def resolve_unique_preset_path(preset_dir: str, name: str, overwrite: bool = False) -> Tuple[str, str]:
-    """Return a collision-safe (slug, filepath) inside `preset_dir`.
-
-    When `overwrite=False`, distinct names that normalize to the same slug
-    (e.g. 'Look A!' vs 'Look A?') or repeated saves receive numeric suffixes
-    (`look_a.json`, `look_a_2.json`, ...) so no preset is silently overwritten.
-    """
-    base_slug = slugify_preset_name(name)
-    if overwrite:
-        return base_slug, os.path.join(preset_dir, f"{base_slug}.json")
-
-    candidate = base_slug
-    path = os.path.join(preset_dir, f"{candidate}.json")
-    idx = 2
-    while os.path.exists(path):
-        candidate = f"{base_slug}_{idx}"
-        path = os.path.join(preset_dir, f"{candidate}.json")
-        idx += 1
-    return candidate, path
-
-
-def serialize_custom_preset(
-    name: str,
-    settings: Dict[str, Any],
-    lights: Sequence[Dict[str, Any]],
-) -> Dict[str, Any]:
-    """Build a versioned, JSON-serializable custom preset dictionary."""
-    clean_name = (name or "Custom Look").strip()
-    return {
-        "schema_version": CUSTOM_PRESET_SCHEMA,
-        "name": clean_name,
-        "settings": dict(settings),
-        "lights": [dict(lt) for lt in lights],
-    }
-
-
-def deserialize_custom_preset(raw: Any) -> Dict[str, Any]:
-    """Validate and normalize a custom preset loaded from JSON text or a dict."""
-    data = json.loads(raw) if isinstance(raw, str) else raw
-    if not isinstance(data, dict):
-        raise ValueError("Preset must be a JSON object.")
-    name = str(data.get("name", "")).strip()
-    if not name:
-        raise ValueError("Preset is missing a 'name' field.")
-    settings = data.get("settings")
-    if not isinstance(settings, dict):
-        raise ValueError("Preset is missing a 'settings' object.")
-    lights = data.get("lights", [])
-    if not isinstance(lights, list):
-        raise ValueError("Preset 'lights' field must be a list.")
-    return {
-        "schema_version": int(data.get("schema_version", CUSTOM_PRESET_SCHEMA)),
-        "name": name,
-        "settings": settings,
-        "lights": lights,
-    }
-
-
 def compute_exposure_stops(
     luma_samples: Sequence[float],
     target_luma: float = 0.22,
@@ -922,144 +1039,6 @@ def compute_exposure_stops(
     return (round(delta_ev, 3), measured, p98)
 
 
-# Tiny 3x5 uppercase bitmap font for labeling stitched contact-sheet tiles
-_MINI_FONT_3X5: Dict[str, Tuple[str, ...]] = {
-    "A": ("010", "101", "111", "101", "101"),
-    "B": ("110", "101", "110", "101", "110"),
-    "C": ("011", "100", "100", "100", "011"),
-    "D": ("110", "101", "101", "101", "110"),
-    "E": ("111", "100", "110", "100", "111"),
-    "F": ("111", "100", "110", "100", "100"),
-    "G": ("011", "100", "101", "101", "011"),
-    "H": ("101", "101", "111", "101", "101"),
-    "I": ("111", "010", "010", "010", "111"),
-    "J": ("001", "001", "001", "101", "010"),
-    "K": ("101", "101", "110", "101", "101"),
-    "L": ("100", "100", "100", "100", "111"),
-    "M": ("101", "111", "111", "101", "101"),
-    "N": ("110", "101", "101", "101", "101"),
-    "O": ("010", "101", "101", "101", "010"),
-    "P": ("110", "101", "110", "100", "100"),
-    "Q": ("010", "101", "101", "111", "011"),
-    "R": ("110", "101", "110", "101", "101"),
-    "S": ("011", "100", "010", "001", "110"),
-    "T": ("111", "010", "010", "010", "010"),
-    "U": ("101", "101", "101", "101", "111"),
-    "V": ("101", "101", "101", "101", "010"),
-    "W": ("101", "101", "111", "111", "101"),
-    "X": ("101", "101", "010", "101", "101"),
-    "Y": ("101", "101", "010", "010", "010"),
-    "Z": ("111", "001", "010", "100", "111"),
-    "0": ("111", "101", "101", "101", "111"),
-    "1": ("010", "110", "010", "010", "111"),
-    "2": ("111", "001", "111", "100", "111"),
-    "3": ("111", "001", "111", "001", "111"),
-    "4": ("101", "101", "111", "001", "001"),
-    "5": ("111", "100", "111", "001", "111"),
-    "6": ("111", "100", "111", "101", "111"),
-    "7": ("111", "001", "010", "010", "010"),
-    "8": ("111", "101", "111", "101", "111"),
-    "9": ("111", "101", "111", "001", "111"),
-    "-": ("000", "000", "111", "000", "000"),
-    "&": ("010", "101", "010", "101", "011"),
-    " ": ("000", "000", "000", "000", "000"),
-}
-
-
-def _stamp_text_rgba(
-    canvas: List[float],
-    canvas_w: int,
-    canvas_h: int,
-    text: str,
-    x0: int,
-    y_top: int,
-    color: Tuple[float, float, float, float] = (0.95, 0.96, 0.98, 1.0),
-    scale: int = 2,
-) -> None:
-    """Stamp crisp uppercase bitmap text into a bottom-up flat RGBA float buffer."""
-    cursor_x = x0
-    for ch in (text or "").upper():
-        glyph = _MINI_FONT_3X5.get(ch, _MINI_FONT_3X5[" "])
-        for row_idx, row_str in enumerate(glyph):
-            for col_idx, bit in enumerate(row_str):
-                if bit != "1":
-                    continue
-                for sy in range(scale):
-                    py = y_top - (row_idx * scale + sy)
-                    if py < 0 or py >= canvas_h:
-                        continue
-                    row_off = py * canvas_w
-                    for sx in range(scale):
-                        px = cursor_x + col_idx * scale + sx
-                        if 0 <= px < canvas_w:
-                            i = (row_off + px) * 4
-                            canvas[i] = color[0]
-                            canvas[i + 1] = color[1]
-                            canvas[i + 2] = color[2]
-                            canvas[i + 3] = color[3]
-        cursor_x += 4 * scale
-
-
-def stitch_contact_sheet_rgba(
-    tiles: Sequence[Tuple[str, int, int, Sequence[float]]],
-    cols: int = 3,
-    pad: int = 10,
-    header_h: int = 22,
-    bg: Tuple[float, float, float, float] = (0.055, 0.06, 0.072, 1.0),
-) -> Tuple[int, int, List[float]]:
-    """Stitch equal-sized (label, w, h, rgba_pixels) tiles into a labeled contact sheet."""
-    if not tiles:
-        return (1, 1, [0.0, 0.0, 0.0, 1.0])
-    tile_w = max(1, int(tiles[0][1]))
-    tile_h = max(1, int(tiles[0][2]))
-    cols = max(1, min(int(cols), len(tiles)))
-    rows = int(math.ceil(len(tiles) / float(cols)))
-
-    cell_h = tile_h + header_h
-    sheet_w = cols * tile_w + (cols + 1) * pad
-    sheet_h = rows * cell_h + (rows + 1) * pad
-
-    canvas = [bg[0], bg[1], bg[2], bg[3]] * (sheet_w * sheet_h)
-    header_col = (0.11, 0.12, 0.145, 1.0)
-
-    for idx, (label, w, h, px) in enumerate(tiles):
-        r = idx // cols
-        c = idx % cols
-        x0 = pad + c * (tile_w + pad)
-        # Row 0 sits at the top of Blender's bottom-up image coordinate system
-        y_cell_top = sheet_h - pad - r * (cell_h + pad) - 1
-        y_img_bot = y_cell_top - header_h - tile_h + 1
-
-        # Draw header strip
-        for hy in range(header_h):
-            py = y_cell_top - hy
-            if 0 <= py < sheet_h:
-                base = (py * sheet_w + x0) * 4
-                for hx in range(tile_w):
-                    i = base + hx * 4
-                    canvas[i] = header_col[0]
-                    canvas[i + 1] = header_col[1]
-                    canvas[i + 2] = header_col[2]
-                    canvas[i + 3] = header_col[3]
-
-        # Copy tile pixels
-        copy_w = min(tile_w, w)
-        copy_h = min(tile_h, h)
-        for ty in range(copy_h):
-            py = y_img_bot + ty
-            if py < 0 or py >= sheet_h:
-                continue
-            dst_off = (py * sheet_w + x0) * 4
-            src_off = (ty * w) * 4
-            row_len = copy_w * 4
-            canvas[dst_off:dst_off + row_len] = px[src_off:src_off + row_len]
-
-        # Stamp uppercase label inside header strip
-        _stamp_text_rgba(canvas, sheet_w, sheet_h, label, x0 + 8, y_cell_top - 6, scale=2)
-
-    return (sheet_w, sheet_h, canvas)
-
-
 def build_summary_text(report: SceneReport, preset_label: str) -> str:
     """Build a compact single-line summary for UI & status reporting."""
     return (
@@ -1068,38 +1047,6 @@ def build_summary_text(report: SceneReport, preset_label: str) -> str:
         f"{report.surface_profile.replace('_', ' ').title()} → "
         f"{preset_label} · Key {format_watts(report.estimated_key_watts)}"
     )
-
-
-def find_builtin_hdri_dir() -> Optional[str]:
-    """Locate Blender's bundled studio HDRI directory if available."""
-    try:
-        res = bpy.utils.system_resource("DATAFILES")
-        if res:
-            candidate = os.path.join(res, "studiolights", "world")
-            if os.path.isdir(candidate):
-                return candidate
-    except Exception:
-        pass
-    return None
-
-
-def resolve_builtin_hdri_path(filename: str) -> Optional[str]:
-    """Return absolute path to a built-in Blender world HDRI, or None."""
-    hdri_dir = find_builtin_hdri_dir()
-    if not hdri_dir:
-        return None
-    full = os.path.join(hdri_dir, filename)
-    if os.path.isfile(full):
-        return full
-    fallback = os.path.join(hdri_dir, "studio.exr")
-    if os.path.isfile(fallback):
-        return fallback
-    return None
-
-
-# ---------------------------------------------------------------------------
-# Scene Analysis (bpy Integration)
-# ---------------------------------------------------------------------------
 
 
 def _is_helper_object(obj: Any) -> bool:
@@ -2177,157 +2124,202 @@ def analyze_scene(context: Any, use_selected: bool = True) -> SceneReport:
     return report
 
 
-# ---------------------------------------------------------------------------
-# Rig Builders (Lights, World/HDRI, Cyclorama, Color Management)
-# ---------------------------------------------------------------------------
+def analyze_individual_products(
+    context: Any,
+    use_selected: bool = True,
+) -> Tuple[SceneReport, List[Tuple[Any, SceneReport]]]:
+    """Analyze each hero product individually while sharing one scene-wide `forward_xy` key axis.
+
+    Returns `(combined_report, [(product_obj, product_report), ...])`.
+    Floor objects (detected by `detect_floor_indices`) are excluded when not using selection.
+    Every per-product `SceneReport` gets its own bounding box, center, radius, and
+    material stats, while sharing the camera/viewport `forward_xy` so all products
+    have the exact same key side.
+    """
+    combined = analyze_scene(context, use_selected=use_selected)
+    scene = context.scene
+
+    def _is_hero_candidate(o: Any) -> bool:
+        return not _is_helper_object(o) and is_supported_hero_object(
+            o.type,
+            getattr(o, "instance_type", "NONE"),
+            getattr(o, "instance_collection", None) is not None,
+        )
+
+    selected_heroes = []
+    if use_selected:
+        selected_heroes = [o for o in getattr(context, "selected_objects", []) if _is_hero_candidate(o)]
+
+    if selected_heroes:
+        top_candidates = selected_heroes
+        used_selection = True
+    else:
+        top_candidates = [o for o in scene.objects if _is_hero_candidate(o) and not o.hide_render]
+        if not top_candidates:
+            top_candidates = [o for o in scene.objects if _is_hero_candidate(o)]
+        used_selection = False
+
+    depsgraph = None
+    try:
+        depsgraph = context.evaluated_depsgraph_get()
+    except Exception:
+        depsgraph = None
+
+    expanded_groups = []
+    for cand in top_candidates:
+        units = _expand_hero_units(cand, cand.matrix_world)
+        if not units:
+            continue
+        uboxes = [_bbox_for_unit(u[0], u[1], depsgraph) for u in units]
+        grp_min = (
+            min(b[0][0] for b in uboxes),
+            min(b[0][1] for b in uboxes),
+            min(b[0][2] for b in uboxes),
+        )
+        grp_max = (
+            max(b[1][0] for b in uboxes),
+            max(b[1][1] for b in uboxes),
+            max(b[1][2] for b in uboxes),
+        )
+        expanded_groups.append((cand, units, (grp_min, grp_max)))
+
+    if not expanded_groups:
+        return combined, []
+
+    boxes = [g[2] for g in expanded_groups]
+    floor_idxs = set(detect_floor_indices(boxes)) if not used_selection else set()
+    hero_groups = [g for i, g in enumerate(expanded_groups) if i not in floor_idxs] or expanded_groups
+
+    results: List[Tuple[Any, SceneReport]] = []
+    for obj, units, (grp_min, grp_max) in hero_groups:
+        dx = max(0.01, grp_max[0] - grp_min[0])
+        dy = max(0.01, grp_max[1] - grp_min[1])
+        dz = max(0.01, grp_max[2] - grp_min[2])
+        center = (
+            (grp_min[0] + grp_max[0]) * 0.5,
+            (grp_min[1] + grp_max[1]) * 0.5,
+            (grp_min[2] + grp_max[2]) * 0.5,
+        )
+        radius = max(0.05, math.sqrt(dx * dx + dy * dy + dz * dz) * 0.5)
+        dom_size = max(dx, dy, dz)
+
+        prod_report = SceneReport(
+            subject_count=1,
+            subject_names=[obj.name],
+            instanced_count=sum(1 for u in units if u[2]),
+            non_mesh_count=sum(1 for u in units if u[0].type != "MESH"),
+            used_fallback=False,
+            used_selection=used_selection,
+            bbox_min=grp_min,
+            bbox_max=grp_max,
+            center=center,
+            dimensions=(dx, dy, dz),
+            radius=radius,
+            dominant_size=dom_size,
+            materials=_analyze_materials(units, depsgraph=depsgraph),
+            has_camera=combined.has_camera,
+            camera_location=combined.camera_location,
+            camera_distance=combined.camera_distance,
+            camera_focal_length=combined.camera_focal_length,
+            camera_elevation_deg=combined.camera_elevation_deg,
+            forward_xy=combined.forward_xy,  # SHARED key side across all products
+            has_floor=combined.has_floor,
+            floor_z=combined.floor_z,
+            existing_light_count=combined.existing_light_count,
+        )
+        prod_report.scale_class = classify_scale(prod_report.dominant_size)
+        prod_report.shape_class = classify_shape(prod_report.dimensions)
+        prod_report.surface_profile = classify_surface(prod_report.materials)
+        rec_preset, comp = recommend_preset_and_exposure(
+            prod_report.surface_profile,
+            prod_report.shape_class,
+            prod_report.scale_class,
+            prod_report.materials.avg_albedo_lum,
+        )
+        prod_report.recommended_preset = rec_preset
+        prod_report.recommended_hdri = PRESETS[rec_preset].hdri_file
+        prod_report.preset_reason = explain_preset_choice(prod_report, rec_preset, user_override=False)
+        prod_report.exposure_comp = comp
+        results.append((obj, prod_report))
+
+    return combined, results
 
 
-def _get_scene_props(scene: Any) -> Any:
-    return getattr(scene, "studio_light_props", None) if scene is not None else None
-
-
-def _get_rig_collection(scene: Any) -> Optional[Any]:
-    """Return the rig collection owned specifically by `scene`, or None."""
-    props = _get_scene_props(scene)
-    if props is None:
-        return None
-    col = getattr(props, "rig_collection", None)
-    if col is not None and col.name in bpy.data.collections:
-        return col
-    return None
-
-
-def _get_rig_world(scene: Any) -> Optional[Any]:
-    """Return the managed studio world owned specifically by `scene`, or None."""
-    props = _get_scene_props(scene)
-    if props is None:
-        return None
-    world = getattr(props, "rig_world", None)
-    if world is not None and world.name in bpy.data.worlds:
-        return world
-    return None
-
-
-def _get_rig_backdrop_mat(scene: Any) -> Optional[Any]:
-    """Return the managed backdrop material owned specifically by `scene`, or None."""
-    props = _get_scene_props(scene)
-    if props is None:
-        return None
-    mat = getattr(props, "rig_backdrop_mat", None)
-    if mat is not None and mat.name in bpy.data.materials:
-        return mat
-    return None
-
-
-def _get_rig_target(scene: Any) -> Optional[Any]:
-    """Return the target empty owned specifically by `scene`, or None."""
-    props = _get_scene_props(scene)
-    col = _get_rig_collection(scene)
-    if props is None or col is None:
-        return None
-    target = getattr(props, "rig_target", None)
-    if target is not None and target.name in col.objects and target.get(TAG_HELPER, False):
-        return target
-    for obj in col.objects:
-        if obj.get(TAG_HELPER, False) and obj.get(TAG_ROLE) == "TARGET":
-            return obj
-    return None
-
-
-def _get_rig_camera(scene: Any) -> Optional[Any]:
-    """Return the auto-framed camera owned specifically by `scene`, or None."""
-    props = _get_scene_props(scene)
-    col = _get_rig_collection(scene)
-    if props is None or col is None:
-        return None
-    cam = getattr(props, "rig_camera", None)
-    if cam is not None and cam.name in col.objects and cam.type == "CAMERA" and cam.get(TAG_HELPER, False):
-        return cam
-    for obj in col.objects:
-        if obj.type == "CAMERA" and obj.get(TAG_HELPER, False) and obj.get(TAG_ROLE) == "CAMERA":
-            return obj
-    return None
-
-
-def _has_active_rig(scene: Any, props: Any) -> bool:
-    return (
-        _get_rig_collection(scene) is not None
-        or _get_rig_world(scene) is not None
-        or bool(getattr(props, "has_saved_world", False))
-        or bool(getattr(props, "has_saved_color_mgmt", False))
-        or bool(getattr(props, "has_saved_camera", False))
+def _store_report(
+    props: Any,
+    report: SceneReport,
+    preset: PresetSpec,
+    hdri_used: str = "",
+    user_override: bool = False,
+) -> None:
+    props.has_analysis = True
+    props.last_preset_key = preset.key
+    props.last_preset_label = preset.label
+    props.last_hdri_used = hdri_used or report.recommended_hdri
+    extra_parts = [f"{report.subject_count} obj"]
+    if report.instanced_count > 0:
+        extra_parts.append(f"{report.instanced_count} inst")
+    if report.non_mesh_count > 0:
+        extra_parts.append(f"{report.non_mesh_count} non-mesh")
+    props.last_scale_info = (
+        f"{report.scale_class.title()} · {format_size(report.dominant_size)} "
+        f"({report.shape_class.title()}, {', '.join(extra_parts)})"
     )
+    if report.used_fallback:
+        props.last_scale_info = "Default Studio Scale (no geometry found)"
+    mats = report.materials
+    if mats.material_count > 0:
+        tex_tag = f" · {mats.textured_count} tex" if mats.textured_count > 0 else ""
+        dom_tag = (
+            f" · {mats.dominant_material} {round(mats.dominant_share * 100)}%"
+            if mats.dominant_material and mats.material_count > 1
+            else ""
+        )
+        props.last_surface_info = (
+            f"{report.surface_profile.replace('_', ' ').title()} "
+            f"(Metal {mats.avg_metallic:.2f} · Rough {mats.avg_roughness:.2f} · Lum {mats.avg_albedo_lum:.2f}{tex_tag}{dom_tag})"
+        )
+    else:
+        props.last_surface_info = "Balanced (no materials)"
+    props.last_reason = explain_preset_choice(report, preset.key, user_override=user_override)
+    if report.has_camera:
+        props.last_camera_info = (
+            f"Active Camera ({report.camera_focal_length:.0f} mm · {report.camera_elevation_deg:.0f}° elev)"
+        )
+    else:
+        props.last_camera_info = "No camera (using viewport/front axis)"
+    props.last_key_watts = report.estimated_key_watts
+    props.last_summary = f"{report.summary_text} [{props.last_reason}]"
+
+# ---------------------------------------------------------------------------
+# Module: studio_lighting/world.py
+# ---------------------------------------------------------------------------
+
+def find_builtin_hdri_dir() -> Optional[str]:
+    """Locate Blender's bundled studio HDRI directory if available."""
+    try:
+        res = bpy.utils.system_resource("DATAFILES")
+        if res:
+            candidate = os.path.join(res, "studiolights", "world")
+            if os.path.isdir(candidate):
+                return candidate
+    except Exception:
+        pass
+    return None
 
 
-def _get_or_create_rig_collection(scene: Any) -> Any:
-    props = _get_scene_props(scene)
-    col = _get_rig_collection(scene)
-    if col is None:
-        col = bpy.data.collections.new(RIG_COLLECTION_NAME)
-        col[TAG_RIG] = True
-        col["sl_scene_name"] = scene.name
-        scene.collection.children.link(col)
-        if props is not None:
-            props.rig_collection = col
-    elif col.name not in scene.collection.children:
-        scene.collection.children.link(col)
-    return col
-
-
-def _remove_object_completely(obj: Any) -> None:
-    """Safely remove a managed helper object and its unused datablock. Never deletes user objects."""
-    if obj is None or not obj.get(TAG_HELPER, False):
-        return
-    data = getattr(obj, "data", None)
-    bpy.data.objects.remove(obj, do_unlink=True)
-    if data is not None and getattr(data, "users", 1) == 0:
-        if isinstance(data, bpy.types.Light):
-            bpy.data.lights.remove(data)
-        elif isinstance(data, bpy.types.Mesh):
-            bpy.data.meshes.remove(data)
-        elif isinstance(data, bpy.types.Camera):
-            bpy.data.cameras.remove(data)
-
-
-def _clear_rig_objects(col: Any, scene: Any = None, keep_camera: bool = False) -> None:
-    """Remove helper objects inside `col`. Any user object dragged into `col` is moved out safely."""
-    for obj in list(col.objects):
-        if not obj.get(TAG_HELPER, False):
-            # Evacuate user object safely to the scene's root collection — NEVER delete it!
-            try:
-                col.objects.unlink(obj)
-            except Exception:
-                pass
-            if scene is not None and hasattr(scene, "collection") and obj.name not in scene.collection.objects:
-                try:
-                    scene.collection.objects.link(obj)
-                except Exception:
-                    pass
-            continue
-        if keep_camera and obj.get(TAG_ROLE) == "CAMERA":
-            continue
-        _remove_object_completely(obj)
-
-
-def _restore_muted_lights(scene: Any) -> None:
-    for obj in scene.objects:
-        if obj.type == "LIGHT" and TAG_ORIGINAL_HIDE_RN in obj:
-            obj.hide_render = bool(obj[TAG_ORIGINAL_HIDE_RN])
-            obj.hide_viewport = bool(obj.get(TAG_ORIGINAL_HIDE_VP, False))
-            del obj[TAG_ORIGINAL_HIDE_RN]
-            if TAG_ORIGINAL_HIDE_VP in obj:
-                del obj[TAG_ORIGINAL_HIDE_VP]
-
-
-def _mute_existing_lights(scene: Any) -> None:
-    for obj in scene.objects:
-        if obj.type == "LIGHT" and not _is_helper_object(obj):
-            if TAG_ORIGINAL_HIDE_RN not in obj:
-                obj[TAG_ORIGINAL_HIDE_RN] = bool(obj.hide_render)
-                obj[TAG_ORIGINAL_HIDE_VP] = bool(obj.hide_viewport)
-            obj.hide_render = True
-            obj.hide_viewport = True
-
+def resolve_builtin_hdri_path(filename: str) -> Optional[str]:
+    """Return absolute path to a built-in Blender world HDRI, or None."""
+    hdri_dir = find_builtin_hdri_dir()
+    if not hdri_dir:
+        return None
+    full = os.path.join(hdri_dir, filename)
+    if os.path.isfile(full):
+        return full
+    fallback = os.path.join(hdri_dir, "studio.exr")
+    if os.path.isfile(fallback):
+        return fallback
+    return None
 
 def _enable_world_nodes(world: Any) -> Any:
     """Safely enable nodes on a World (compatible with Blender 3.x-6.x)."""
@@ -2540,189 +2532,6 @@ def _build_world_shader(
     return source_desc, warning
 
 
-def _create_target_empty(col: Any, center: Tuple[float, float, float], radius: float) -> Any:
-    empty = bpy.data.objects.new(TARGET_NAME, None)
-    empty.empty_display_type = "SPHERE"
-    empty.empty_display_size = max(0.05, radius * 0.14)
-    empty.location = center
-    empty[TAG_HELPER] = True
-    empty[TAG_ROLE] = "TARGET"
-    col.objects.link(empty)
-    return empty
-
-
-def _create_area_light(
-    col: Any,
-    target_obj: Any,
-    spec: LightSpec,
-    report: SceneReport,
-    exposure_comp: float,
-    props: Any,
-) -> Tuple[Any, float]:
-    """Create a physically scaled Area light aimed at `target_obj`."""
-    radius = report.radius
-    distance = max(0.15, radius * spec.distance_mult)
-    pos = compute_light_position(
-        report.center,
-        report.forward_xy,
-        spec.azimuth_deg,
-        spec.elevation_deg,
-        distance,
-    )
-    power = compute_light_power(spec.irradiance, distance, exposure_comp, props.intensity_mult)
-    color = apply_warmth_and_tint(spec.kelvin, spec.tint, props.warmth)
-
-    size_x = max(0.08, radius * spec.size_x_mult)
-    size_y = max(0.08, radius * spec.size_y_mult)
-
-    ldata = bpy.data.lights.new(name=f"SL_{spec.role}", type="AREA")
-    ldata.shape = spec.shape
-    ldata.size = size_x
-    if spec.shape == "RECTANGLE" and hasattr(ldata, "size_y"):
-        ldata.size_y = size_y
-    ldata.energy = power
-    ldata.color = color
-    if hasattr(ldata, "spread"):
-        ldata.spread = math.radians(max(10.0, min(180.0, spec.spread_deg)))
-
-    lobj = bpy.data.objects.new(name=f"SL_{spec.role}", object_data=ldata)
-    lobj.location = pos
-    lobj[TAG_HELPER] = True
-    lobj[TAG_MANAGED_LIGHT] = True
-    lobj[TAG_ROLE] = spec.role
-    lobj[TAG_KEY_RATIO] = compute_light_power(spec.irradiance, distance, exposure_comp, 1.0)
-    lobj[TAG_BASE_SIZE_X] = size_x
-    lobj[TAG_BASE_SIZE_Y] = size_y
-    lobj[TAG_BASE_COLOR] = list(spec.tint)
-    lobj["sl_kelvin"] = float(spec.kelvin)
-    lobj["sl_color_manual"] = False
-    lobj["sl_last_applied_color"] = list(color)
-
-    # Aim empty respects per-light target_z_offset while staying parented to StudioLight_Target
-    if abs(spec.target_z_offset) > 1e-5:
-        aim_obj = bpy.data.objects.new(name=f"SL_Aim_{spec.role}", object_data=None)
-        aim_obj.empty_display_type = "PLAIN_AXES"
-        aim_obj.empty_display_size = max(0.03, radius * 0.08)
-        aim_obj.parent = target_obj
-        aim_obj.location = (0.0, 0.0, report.dimensions[2] * spec.target_z_offset)
-        aim_obj[TAG_HELPER] = True
-        aim_obj[TAG_ROLE] = "AIM_OFFSET"
-        aim_obj["sl_target_z_offset"] = float(spec.target_z_offset)
-        col.objects.link(aim_obj)
-    else:
-        aim_obj = target_obj
-
-    # Set initial orientation directly so it is exact even before depsgraph updates
-    aim_pt = Vector((
-        report.center[0],
-        report.center[1],
-        report.center[2] + report.dimensions[2] * spec.target_z_offset,
-    ))
-    direction = aim_pt - Vector(pos)
-    if direction.length > 1e-6:
-        lobj.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
-
-    # Track the aim empty so moving StudioLight_Target keeps every light's exact offset
-    con = lobj.constraints.new(type="TRACK_TO")
-    con.target = aim_obj
-    con.track_axis = "TRACK_NEGATIVE_Z"
-    con.up_axis = "UP_Y"
-
-    col.objects.link(lobj)
-    return lobj, power
-
-
-def _create_cyclorama(
-    col: Any,
-    report: SceneReport,
-    preset: PresetSpec,
-    props: Any,
-) -> Any:
-    """Build a proportional smooth L-curve studio cyclorama behind the subject."""
-    s = max(0.25, report.dominant_size)
-    width = s * 10.0
-    front_len = s * 5.5
-    curve_r = s * 2.2
-    wall_h = s * 6.0
-    segments = 14
-
-    bm = bmesh.new()
-    profile: List[Tuple[float, float]] = [(-front_len, 0.0), (0.0, 0.0)]
-    for i in range(1, segments + 1):
-        theta = (math.pi * 0.5) * (i / segments)
-        y = math.sin(theta) * curve_r
-        z = curve_r - math.cos(theta) * curve_r
-        profile.append((y, z))
-    profile.append((curve_r, wall_h))
-
-    half_w = width * 0.5
-    prev_pair = None
-    for y, z in profile:
-        v_l = bm.verts.new((-half_w, y, z))
-        v_r = bm.verts.new((half_w, y, z))
-        if prev_pair is not None:
-            bm.faces.new((prev_pair[0], prev_pair[1], v_r, v_l))
-        prev_pair = (v_l, v_r)
-
-    mesh = bpy.data.meshes.new(BACKDROP_NAME)
-    bm.to_mesh(mesh)
-    bm.free()
-
-    for poly in mesh.polygons:
-        poly.use_smooth = True
-
-    obj = bpy.data.objects.new(BACKDROP_NAME, mesh)
-    floor_z = report.floor_z if report.has_floor else report.bbox_min[2]
-    fx, fy = report.forward_xy
-    yaw = math.atan2(-fx, fy)
-    # Offset center slightly behind subject so subject sits in the flat zone
-    back_shift = s * 2.2
-    obj.location = (
-        report.center[0] + fx * back_shift,
-        report.center[1] + fy * back_shift,
-        floor_z,
-    )
-    obj.rotation_euler = Euler((0.0, 0.0, yaw), "XYZ")
-    obj[TAG_HELPER] = True
-    obj[TAG_ROLE] = "BACKDROP"
-
-    mat = props.rig_backdrop_mat if (getattr(props, "rig_backdrop_mat", None) and props.rig_backdrop_mat.name in bpy.data.materials) else None
-    if mat is None:
-        mat = bpy.data.materials.new(BACKDROP_MAT_NAME)
-        props.rig_backdrop_mat = mat
-    mat_nt = getattr(mat, "node_tree", None)
-    if mat_nt is None and hasattr(mat, "use_nodes"):
-        try:
-            mat.use_nodes = True
-        except Exception:
-            pass
-        mat_nt = getattr(mat, "node_tree", None)
-    if mat_nt is not None:
-        nt = mat_nt
-        bsdf = None
-        for n in nt.nodes:
-            if n.type == "BSDF_PRINCIPLED":
-                bsdf = n
-                break
-        if bsdf is None:
-            nt.nodes.clear()
-            bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
-            out = nt.nodes.new("ShaderNodeOutputMaterial")
-            nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
-        col_rgb = tuple(props.backdrop_color) if props.backdrop_color_manual else preset.backdrop_color
-        bsdf.inputs["Base Color"].default_value = (*col_rgb, 1.0)
-        bsdf.inputs["Roughness"].default_value = 0.78
-        if "Specular IOR Level" in bsdf.inputs:
-            bsdf.inputs["Specular IOR Level"].default_value = 0.25
-        elif "Specular" in bsdf.inputs:
-            bsdf.inputs["Specular"].default_value = 0.25
-
-    obj.data.materials.clear()
-    obj.data.materials.append(mat)
-    col.objects.link(obj)
-    return obj
-
-
 def _save_original_world(scene: Any, props: Any) -> None:
     """Persist a live reference to the scene's original world across .blend reloads."""
     if props.has_saved_world:
@@ -2857,10 +2666,658 @@ def _configure_color_management(scene: Any, preset: PresetSpec) -> Tuple[str, st
 
     return (applied_vt, applied_look)
 
+# ---------------------------------------------------------------------------
+# Module: studio_lighting/rig.py
+# ---------------------------------------------------------------------------
 
-# ---------------------------------------------------------------------------
-# Live Update Callbacks (No Rebuild Required!)
-# ---------------------------------------------------------------------------
+def compute_auto_camera_pose(
+    bbox_min: Sequence[float],
+    bbox_max: Sequence[float],
+    angle: str = "THREE_QUARTER",
+    lens_mm: float = 85.0,
+    sensor_width_mm: float = 36.0,
+    aspect_ratio: float = 16.0 / 9.0,
+    margin: float = 1.22,
+) -> Tuple[Tuple[float, float, float], Tuple[float, float, float], float]:
+    """Compute a camera position that fits the given AABB cleanly in frame.
+
+    Returns (cam_location, target_center, distance).
+    Uses exact projected extents of all 8 bounding-box corners onto the
+    camera's right, up, and view axes so tall, wide, and compact subjects
+    all fit inside the frame with the requested margin.
+    """
+    az_deg, el_deg = CAMERA_ANGLE_SPECS.get(angle, CAMERA_ANGLE_SPECS["THREE_QUARTER"])
+    az = math.radians(az_deg)
+    el = math.radians(el_deg)
+
+    cx = (float(bbox_min[0]) + float(bbox_max[0])) * 0.5
+    cy = (float(bbox_min[1]) + float(bbox_max[1])) * 0.5
+    cz = (float(bbox_min[2]) + float(bbox_max[2])) * 0.5
+
+    # Direction vector from target toward camera (FRONT sits on -Y looking toward +Y)
+    cos_el = math.cos(el)
+    dir_x = math.sin(az) * cos_el
+    dir_y = -math.cos(az) * cos_el
+    dir_z = math.sin(el)
+
+    # Forward axis points from camera -> target
+    fx, fy, fz = -dir_x, -dir_y, -dir_z
+
+    # Right = forward x world_up(0, 0, 1) = (fy, -fx, 0)
+    rx, ry = fy, -fx
+    rlen = math.hypot(rx, ry)
+    if rlen < 1e-6:
+        rx, ry, rz = 1.0, 0.0, 0.0
+    else:
+        rx, ry, rz = rx / rlen, ry / rlen, 0.0
+
+    # Up = right x forward
+    ux = ry * fz - rz * fy
+    uy = rz * fx - rx * fz
+    uz = rx * fy - ry * fx
+
+    # Project all 8 AABB corners relative to center
+    xs = (float(bbox_min[0]), float(bbox_max[0]))
+    ys = (float(bbox_min[1]), float(bbox_max[1]))
+    zs = (float(bbox_min[2]), float(bbox_max[2]))
+    half_w = 0.0
+    half_h = 0.0
+    half_d = 0.0
+    for x in xs:
+        for y in ys:
+            for z in zs:
+                px, py, pz = x - cx, y - cy, z - cz
+                proj_r = abs(px * rx + py * ry + pz * rz)
+                proj_u = abs(px * ux + py * uy + pz * uz)
+                proj_f = px * dir_x + py * dir_y + pz * dir_z  # toward camera
+                half_w = max(half_w, proj_r)
+                half_h = max(half_h, proj_u)
+                half_d = max(half_d, proj_f)
+
+    half_w = max(0.005, half_w) * max(1.0, float(margin))
+    half_h = max(0.005, half_h) * max(1.0, float(margin))
+
+    lens = max(10.0, float(lens_mm))
+    sensor_w = max(10.0, float(sensor_width_mm))
+    aspect = max(0.25, float(aspect_ratio))
+    sensor_h = sensor_w / aspect
+
+    tan_hfov = (sensor_w * 0.5) / lens
+    tan_vfov = (sensor_h * 0.5) / lens
+
+    dist_w = half_w / max(1e-4, tan_hfov)
+    dist_h = half_h / max(1e-4, tan_vfov)
+    distance = max(dist_w, dist_h) + half_d
+    distance = max(0.05, distance)
+
+    cam_loc = (cx + dir_x * distance, cy + dir_y * distance, cz + dir_z * distance)
+    return (cam_loc, (cx, cy, cz), distance)
+
+
+def _save_original_camera(scene: Any, props: Any) -> None:
+    """Save the user's original active camera once before creating StudioLight_Camera."""
+    if props.has_saved_camera:
+        return
+    props.has_saved_camera = True
+    cur = getattr(scene, "camera", None)
+    if cur is not None and not cur.get(TAG_HELPER, False):
+        props.previous_camera = cur
+    else:
+        props.previous_camera = None
+
+
+def _restore_original_camera(scene: Any, props: Any) -> None:
+    """Restore this scene's original active camera and clean up its managed camera datablock."""
+    rig_cam = _get_rig_camera(scene)
+    rig_cam_data = getattr(rig_cam, "data", None) if rig_cam is not None else None
+    props.rig_camera = None
+    if props.has_saved_camera:
+        cur = getattr(scene, "camera", None)
+        if cur is None or (cur == rig_cam) or bool(cur.get(TAG_HELPER, False)):
+            prev = props.previous_camera
+            if prev is not None and prev.name in bpy.data.objects:
+                scene.camera = prev
+            else:
+                scene.camera = None
+        props.previous_camera = None
+        props.has_saved_camera = False
+
+    if rig_cam_data is not None and getattr(rig_cam_data, "users", 1) == 0:
+        bpy.data.cameras.remove(rig_cam_data)
+
+
+def _create_or_update_auto_camera(context: Any, scene: Any, props: Any, report: SceneReport) -> Any:
+    """Create or reposition this scene's managed StudioLight_Camera inside its rig collection."""
+    _save_original_camera(scene, props)
+    col = _get_or_create_rig_collection(scene)
+
+    render = scene.render
+    res_x = max(1.0, float(render.resolution_x))
+    res_y = max(1.0, float(render.resolution_y))
+    asp_x = float(getattr(render, "pixel_aspect_x", 1.0))
+    asp_y = float(getattr(render, "pixel_aspect_y", 1.0))
+    aspect = (res_x * asp_x) / max(1.0, res_y * asp_y)
+
+    cam_obj = _get_rig_camera(scene)
+    if cam_obj is None or cam_obj.type != "CAMERA":
+        cam_data = bpy.data.cameras.new(CAMERA_NAME)
+        cam_obj = bpy.data.objects.new(CAMERA_NAME, cam_data)
+        cam_obj[TAG_HELPER] = True
+        cam_obj[TAG_ROLE] = "CAMERA"
+        col.objects.link(cam_obj)
+    elif cam_obj.name not in col.objects:
+        col.objects.link(cam_obj)
+    props.rig_camera = cam_obj
+
+    cam_data = cam_obj.data
+    cam_data.lens = float(props.camera_lens_mm)
+    sensor_w = float(getattr(cam_data, "sensor_width", 36.0))
+    cam_loc, target_pt, dist = compute_auto_camera_pose(
+        report.bbox_min,
+        report.bbox_max,
+        angle=props.camera_angle,
+        lens_mm=props.camera_lens_mm,
+        sensor_width_mm=sensor_w,
+        aspect_ratio=aspect,
+        margin=props.camera_margin,
+    )
+
+    cam_obj.location = cam_loc
+    direction = Vector(target_pt) - Vector(cam_loc)
+    if direction.length > 1e-6:
+        cam_obj.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+
+    # Keep clip planes comfortable across macro to large scales
+    cam_data.clip_start = max(0.001, min(0.1, dist * 0.01))
+    cam_data.clip_end = max(100.0, dist * 20.0)
+
+    scene.camera = cam_obj
+    view_layer = getattr(context, "view_layer", None)
+    if view_layer is not None and hasattr(view_layer, "update"):
+        view_layer.update()
+    return cam_obj
+
+
+_MINI_FONT_3X5: Dict[str, Tuple[str, ...]] = {
+    "A": ("010", "101", "111", "101", "101"),
+    "B": ("110", "101", "110", "101", "110"),
+    "C": ("011", "100", "100", "100", "011"),
+    "D": ("110", "101", "101", "101", "110"),
+    "E": ("111", "100", "110", "100", "111"),
+    "F": ("111", "100", "110", "100", "100"),
+    "G": ("011", "100", "101", "101", "011"),
+    "H": ("101", "101", "111", "101", "101"),
+    "I": ("111", "010", "010", "010", "111"),
+    "J": ("001", "001", "001", "101", "010"),
+    "K": ("101", "101", "110", "101", "101"),
+    "L": ("100", "100", "100", "100", "111"),
+    "M": ("101", "111", "111", "101", "101"),
+    "N": ("110", "101", "101", "101", "101"),
+    "O": ("010", "101", "101", "101", "010"),
+    "P": ("110", "101", "110", "100", "100"),
+    "Q": ("010", "101", "101", "111", "011"),
+    "R": ("110", "101", "110", "101", "101"),
+    "S": ("011", "100", "010", "001", "110"),
+    "T": ("111", "010", "010", "010", "010"),
+    "U": ("101", "101", "101", "101", "111"),
+    "V": ("101", "101", "101", "101", "010"),
+    "W": ("101", "101", "111", "111", "101"),
+    "X": ("101", "101", "010", "101", "101"),
+    "Y": ("101", "101", "010", "010", "010"),
+    "Z": ("111", "001", "010", "100", "111"),
+    "0": ("111", "101", "101", "101", "111"),
+    "1": ("010", "110", "010", "010", "111"),
+    "2": ("111", "001", "111", "100", "111"),
+    "3": ("111", "001", "111", "001", "111"),
+    "4": ("101", "101", "111", "001", "001"),
+    "5": ("111", "100", "111", "001", "111"),
+    "6": ("111", "100", "111", "101", "111"),
+    "7": ("111", "001", "010", "010", "010"),
+    "8": ("111", "101", "111", "101", "111"),
+    "9": ("111", "101", "111", "001", "111"),
+    "-": ("000", "000", "111", "000", "000"),
+    "&": ("010", "101", "010", "101", "011"),
+    " ": ("000", "000", "000", "000", "000"),
+}
+
+
+def _stamp_text_rgba(
+    canvas: List[float],
+    canvas_w: int,
+    canvas_h: int,
+    text: str,
+    x0: int,
+    y_top: int,
+    color: Tuple[float, float, float, float] = (0.95, 0.96, 0.98, 1.0),
+    scale: int = 2,
+) -> None:
+    """Stamp crisp uppercase bitmap text into a bottom-up flat RGBA float buffer."""
+    cursor_x = x0
+    for ch in (text or "").upper():
+        glyph = _MINI_FONT_3X5.get(ch, _MINI_FONT_3X5[" "])
+        for row_idx, row_str in enumerate(glyph):
+            for col_idx, bit in enumerate(row_str):
+                if bit != "1":
+                    continue
+                for sy in range(scale):
+                    py = y_top - (row_idx * scale + sy)
+                    if py < 0 or py >= canvas_h:
+                        continue
+                    row_off = py * canvas_w
+                    for sx in range(scale):
+                        px = cursor_x + col_idx * scale + sx
+                        if 0 <= px < canvas_w:
+                            i = (row_off + px) * 4
+                            canvas[i] = color[0]
+                            canvas[i + 1] = color[1]
+                            canvas[i + 2] = color[2]
+                            canvas[i + 3] = color[3]
+        cursor_x += 4 * scale
+
+
+def stitch_contact_sheet_rgba(
+    tiles: Sequence[Tuple[str, int, int, Sequence[float]]],
+    cols: int = 3,
+    pad: int = 10,
+    header_h: int = 22,
+    bg: Tuple[float, float, float, float] = (0.055, 0.06, 0.072, 1.0),
+) -> Tuple[int, int, List[float]]:
+    """Stitch equal-sized (label, w, h, rgba_pixels) tiles into a labeled contact sheet."""
+    if not tiles:
+        return (1, 1, [0.0, 0.0, 0.0, 1.0])
+    tile_w = max(1, int(tiles[0][1]))
+    tile_h = max(1, int(tiles[0][2]))
+    cols = max(1, min(int(cols), len(tiles)))
+    rows = int(math.ceil(len(tiles) / float(cols)))
+
+    cell_h = tile_h + header_h
+    sheet_w = cols * tile_w + (cols + 1) * pad
+    sheet_h = rows * cell_h + (rows + 1) * pad
+
+    canvas = [bg[0], bg[1], bg[2], bg[3]] * (sheet_w * sheet_h)
+    header_col = (0.11, 0.12, 0.145, 1.0)
+
+    for idx, (label, w, h, px) in enumerate(tiles):
+        r = idx // cols
+        c = idx % cols
+        x0 = pad + c * (tile_w + pad)
+        # Row 0 sits at the top of Blender's bottom-up image coordinate system
+        y_cell_top = sheet_h - pad - r * (cell_h + pad) - 1
+        y_img_bot = y_cell_top - header_h - tile_h + 1
+
+        # Draw header strip
+        for hy in range(header_h):
+            py = y_cell_top - hy
+            if 0 <= py < sheet_h:
+                base = (py * sheet_w + x0) * 4
+                for hx in range(tile_w):
+                    i = base + hx * 4
+                    canvas[i] = header_col[0]
+                    canvas[i + 1] = header_col[1]
+                    canvas[i + 2] = header_col[2]
+                    canvas[i + 3] = header_col[3]
+
+        # Copy tile pixels
+        copy_w = min(tile_w, w)
+        copy_h = min(tile_h, h)
+        for ty in range(copy_h):
+            py = y_img_bot + ty
+            if py < 0 or py >= sheet_h:
+                continue
+            dst_off = (py * sheet_w + x0) * 4
+            src_off = (ty * w) * 4
+            row_len = copy_w * 4
+            canvas[dst_off:dst_off + row_len] = px[src_off:src_off + row_len]
+
+        # Stamp uppercase label inside header strip
+        _stamp_text_rgba(canvas, sheet_w, sheet_h, label, x0 + 8, y_cell_top - 6, scale=2)
+
+    return (sheet_w, sheet_h, canvas)
+
+
+def _get_scene_props(scene: Any) -> Any:
+    return getattr(scene, "studio_light_props", None) if scene is not None else None
+
+
+def _get_rig_collection(scene: Any) -> Optional[Any]:
+    """Return the rig collection owned specifically by `scene`, or None."""
+    props = _get_scene_props(scene)
+    if props is None:
+        return None
+    col = getattr(props, "rig_collection", None)
+    if col is not None and col.name in bpy.data.collections:
+        return col
+    return None
+
+
+def _get_rig_world(scene: Any) -> Optional[Any]:
+    """Return the managed studio world owned specifically by `scene`, or None."""
+    props = _get_scene_props(scene)
+    if props is None:
+        return None
+    world = getattr(props, "rig_world", None)
+    if world is not None and world.name in bpy.data.worlds:
+        return world
+    return None
+
+
+def _get_rig_backdrop_mat(scene: Any) -> Optional[Any]:
+    """Return the managed backdrop material owned specifically by `scene`, or None."""
+    props = _get_scene_props(scene)
+    if props is None:
+        return None
+    mat = getattr(props, "rig_backdrop_mat", None)
+    if mat is not None and mat.name in bpy.data.materials:
+        return mat
+    return None
+
+
+def _get_rig_target(scene: Any) -> Optional[Any]:
+    """Return the target empty owned specifically by `scene`, or None."""
+    props = _get_scene_props(scene)
+    col = _get_rig_collection(scene)
+    if props is None or col is None:
+        return None
+    target = getattr(props, "rig_target", None)
+    if target is not None and target.name in col.objects and target.get(TAG_HELPER, False):
+        return target
+    for obj in col.objects:
+        if obj.get(TAG_HELPER, False) and obj.get(TAG_ROLE) == "TARGET":
+            return obj
+    return None
+
+
+def _get_rig_camera(scene: Any) -> Optional[Any]:
+    """Return the auto-framed camera owned specifically by `scene`, or None."""
+    props = _get_scene_props(scene)
+    col = _get_rig_collection(scene)
+    if props is None or col is None:
+        return None
+    cam = getattr(props, "rig_camera", None)
+    if cam is not None and cam.name in col.objects and cam.type == "CAMERA" and cam.get(TAG_HELPER, False):
+        return cam
+    for obj in col.objects:
+        if obj.type == "CAMERA" and obj.get(TAG_HELPER, False) and obj.get(TAG_ROLE) == "CAMERA":
+            return obj
+    return None
+
+
+def _has_active_rig(scene: Any, props: Any) -> bool:
+    return (
+        _get_rig_collection(scene) is not None
+        or _get_rig_world(scene) is not None
+        or bool(getattr(props, "has_saved_world", False))
+        or bool(getattr(props, "has_saved_color_mgmt", False))
+        or bool(getattr(props, "has_saved_camera", False))
+    )
+
+
+def _get_or_create_rig_collection(scene: Any) -> Any:
+    props = _get_scene_props(scene)
+    col = _get_rig_collection(scene)
+    if col is None:
+        col = bpy.data.collections.new(RIG_COLLECTION_NAME)
+        col[TAG_RIG] = True
+        col["sl_scene_name"] = scene.name
+        scene.collection.children.link(col)
+        if props is not None:
+            props.rig_collection = col
+    elif col.name not in scene.collection.children:
+        scene.collection.children.link(col)
+    return col
+
+
+def _remove_object_completely(obj: Any) -> None:
+    """Safely remove a managed helper object and its unused datablock. Never deletes user objects."""
+    if obj is None or not obj.get(TAG_HELPER, False):
+        return
+    data = getattr(obj, "data", None)
+    bpy.data.objects.remove(obj, do_unlink=True)
+    if data is not None and getattr(data, "users", 1) == 0:
+        if isinstance(data, bpy.types.Light):
+            bpy.data.lights.remove(data)
+        elif isinstance(data, bpy.types.Mesh):
+            bpy.data.meshes.remove(data)
+        elif isinstance(data, bpy.types.Camera):
+            bpy.data.cameras.remove(data)
+
+
+def _clear_rig_objects(col: Any, scene: Any = None, keep_camera: bool = False) -> None:
+    """Remove helper objects inside `col`. Any user object dragged into `col` is moved out safely."""
+    for obj in list(col.objects):
+        if not obj.get(TAG_HELPER, False):
+            # Evacuate user object safely to the scene's root collection — NEVER delete it!
+            try:
+                col.objects.unlink(obj)
+            except Exception:
+                pass
+            if scene is not None and hasattr(scene, "collection") and obj.name not in scene.collection.objects:
+                try:
+                    scene.collection.objects.link(obj)
+                except Exception:
+                    pass
+            continue
+        if keep_camera and obj.get(TAG_ROLE) == "CAMERA":
+            continue
+        _remove_object_completely(obj)
+
+
+def _restore_muted_lights(scene: Any) -> None:
+    for obj in scene.objects:
+        if obj.type == "LIGHT" and TAG_ORIGINAL_HIDE_RN in obj:
+            obj.hide_render = bool(obj[TAG_ORIGINAL_HIDE_RN])
+            obj.hide_viewport = bool(obj.get(TAG_ORIGINAL_HIDE_VP, False))
+            del obj[TAG_ORIGINAL_HIDE_RN]
+            if TAG_ORIGINAL_HIDE_VP in obj:
+                del obj[TAG_ORIGINAL_HIDE_VP]
+
+
+def _mute_existing_lights(scene: Any) -> None:
+    for obj in scene.objects:
+        if obj.type == "LIGHT" and not _is_helper_object(obj):
+            if TAG_ORIGINAL_HIDE_RN not in obj:
+                obj[TAG_ORIGINAL_HIDE_RN] = bool(obj.hide_render)
+                obj[TAG_ORIGINAL_HIDE_VP] = bool(obj.hide_viewport)
+            obj.hide_render = True
+            obj.hide_viewport = True
+
+
+def _create_target_empty(
+    col: Any,
+    center: Tuple[float, float, float],
+    radius: float,
+    name: str = TARGET_NAME,
+    product_key: str = "",
+) -> Any:
+    empty = bpy.data.objects.new(name, None)
+    empty.empty_display_type = "SPHERE"
+    empty.empty_display_size = max(0.05, radius * 0.14)
+    empty.location = center
+    empty[TAG_HELPER] = True
+    empty[TAG_ROLE] = "TARGET"
+    empty[TAG_PRODUCT_KEY] = str(product_key or "")
+    col.objects.link(empty)
+    return empty
+
+
+def _create_area_light(
+    col: Any,
+    target_obj: Any,
+    spec: LightSpec,
+    report: SceneReport,
+    exposure_comp: float,
+    props: Any,
+    product_key: str = "",
+    name_prefix: str = "SL",
+) -> Tuple[Any, float]:
+    """Create a physically scaled Area light aimed at `target_obj`."""
+    radius = report.radius
+    distance = max(0.15, radius * spec.distance_mult)
+    pos = compute_light_position(
+        report.center,
+        report.forward_xy,
+        spec.azimuth_deg,
+        spec.elevation_deg,
+        distance,
+    )
+    base_power = compute_light_power(spec.irradiance, distance, exposure_comp, 1.0)
+    power = compute_stop_scaled_power(base_power, 0.0, props.intensity_mult)
+    color = apply_warmth_and_tint(spec.kelvin, spec.tint, props.warmth)
+
+    size_x = max(0.08, radius * spec.size_x_mult)
+    size_y = max(0.08, radius * spec.size_y_mult)
+
+    light_name = f"{name_prefix}_{spec.role}"
+    ldata = bpy.data.lights.new(name=light_name, type="AREA")
+    ldata.shape = spec.shape
+    ldata.size = size_x
+    if spec.shape == "RECTANGLE" and hasattr(ldata, "size_y"):
+        ldata.size_y = size_y
+    ldata.energy = power
+    ldata.color = color
+    if hasattr(ldata, "spread"):
+        ldata.spread = math.radians(max(10.0, min(180.0, spec.spread_deg)))
+
+    lobj = bpy.data.objects.new(name=light_name, object_data=ldata)
+    lobj.location = pos
+    lobj[TAG_HELPER] = True
+    lobj[TAG_MANAGED_LIGHT] = True
+    lobj[TAG_ROLE] = spec.role
+    lobj[TAG_KEY_RATIO] = base_power
+    lobj["sl_contrast_at_build"] = float(getattr(props, "contrast", 0.0))
+    lobj[TAG_PRODUCT_KEY] = str(product_key or "")
+    lobj[TAG_EXPOSURE_STOPS] = 0.0
+    lobj[TAG_BASE_SIZE_X] = size_x
+    lobj[TAG_BASE_SIZE_Y] = size_y
+    lobj[TAG_BASE_COLOR] = list(spec.tint)
+    lobj["sl_kelvin"] = float(spec.kelvin)
+    lobj["sl_color_manual"] = False
+    lobj["sl_last_applied_color"] = list(color)
+
+    # Aim empty respects per-light target_z_offset while staying parented to StudioLight_Target
+    if abs(spec.target_z_offset) > 1e-5:
+        aim_obj = bpy.data.objects.new(name=f"{name_prefix}_Aim_{spec.role}", object_data=None)
+        aim_obj.empty_display_type = "PLAIN_AXES"
+        aim_obj.empty_display_size = max(0.03, radius * 0.08)
+        aim_obj.parent = target_obj
+        aim_obj.location = (0.0, 0.0, report.dimensions[2] * spec.target_z_offset)
+        aim_obj[TAG_HELPER] = True
+        aim_obj[TAG_ROLE] = "AIM_OFFSET"
+        aim_obj[TAG_PRODUCT_KEY] = str(product_key or "")
+        aim_obj["sl_target_z_offset"] = float(spec.target_z_offset)
+        col.objects.link(aim_obj)
+    else:
+        aim_obj = target_obj
+
+    # Set initial orientation directly so it is exact even before depsgraph updates
+    aim_pt = Vector((
+        report.center[0],
+        report.center[1],
+        report.center[2] + report.dimensions[2] * spec.target_z_offset,
+    ))
+    direction = aim_pt - Vector(pos)
+    if direction.length > 1e-6:
+        lobj.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+
+    # Track the aim empty so moving StudioLight_Target keeps every light's exact offset
+    con = lobj.constraints.new(type="TRACK_TO")
+    con.target = aim_obj
+    con.track_axis = "TRACK_NEGATIVE_Z"
+    con.up_axis = "UP_Y"
+
+    col.objects.link(lobj)
+    return lobj, power
+
+
+def _create_cyclorama(
+    col: Any,
+    report: SceneReport,
+    preset: PresetSpec,
+    props: Any,
+) -> Any:
+    """Build a proportional smooth L-curve studio cyclorama behind the subject."""
+    s = max(0.25, report.dominant_size)
+    width = s * 10.0
+    front_len = s * 5.5
+    curve_r = s * 2.2
+    wall_h = s * 6.0
+    segments = 14
+
+    bm = bmesh.new()
+    profile: List[Tuple[float, float]] = [(-front_len, 0.0), (0.0, 0.0)]
+    for i in range(1, segments + 1):
+        theta = (math.pi * 0.5) * (i / segments)
+        y = math.sin(theta) * curve_r
+        z = curve_r - math.cos(theta) * curve_r
+        profile.append((y, z))
+    profile.append((curve_r, wall_h))
+
+    half_w = width * 0.5
+    prev_pair = None
+    for y, z in profile:
+        v_l = bm.verts.new((-half_w, y, z))
+        v_r = bm.verts.new((half_w, y, z))
+        if prev_pair is not None:
+            bm.faces.new((prev_pair[0], prev_pair[1], v_r, v_l))
+        prev_pair = (v_l, v_r)
+
+    mesh = bpy.data.meshes.new(BACKDROP_NAME)
+    bm.to_mesh(mesh)
+    bm.free()
+
+    for poly in mesh.polygons:
+        poly.use_smooth = True
+
+    obj = bpy.data.objects.new(BACKDROP_NAME, mesh)
+    floor_z = report.floor_z if report.has_floor else report.bbox_min[2]
+    fx, fy = report.forward_xy
+    yaw = math.atan2(-fx, fy)
+    # Offset center slightly behind subject so subject sits in the flat zone
+    back_shift = s * 2.2
+    obj.location = (
+        report.center[0] + fx * back_shift,
+        report.center[1] + fy * back_shift,
+        floor_z,
+    )
+    obj.rotation_euler = Euler((0.0, 0.0, yaw), "XYZ")
+    obj[TAG_HELPER] = True
+    obj[TAG_ROLE] = "BACKDROP"
+
+    mat = props.rig_backdrop_mat if (getattr(props, "rig_backdrop_mat", None) and props.rig_backdrop_mat.name in bpy.data.materials) else None
+    if mat is None:
+        mat = bpy.data.materials.new(BACKDROP_MAT_NAME)
+        props.rig_backdrop_mat = mat
+    mat_nt = getattr(mat, "node_tree", None)
+    if mat_nt is None and hasattr(mat, "use_nodes"):
+        try:
+            mat.use_nodes = True
+        except Exception:
+            pass
+        mat_nt = getattr(mat, "node_tree", None)
+    if mat_nt is not None:
+        nt = mat_nt
+        bsdf = None
+        for n in nt.nodes:
+            if n.type == "BSDF_PRINCIPLED":
+                bsdf = n
+                break
+        if bsdf is None:
+            nt.nodes.clear()
+            bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+            out = nt.nodes.new("ShaderNodeOutputMaterial")
+            nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+        col_rgb = tuple(props.backdrop_color) if props.backdrop_color_manual else preset.backdrop_color
+        bsdf.inputs["Base Color"].default_value = (*col_rgb, 1.0)
+        bsdf.inputs["Roughness"].default_value = 0.78
+        if "Specular IOR Level" in bsdf.inputs:
+            bsdf.inputs["Specular IOR Level"].default_value = 0.25
+        elif "Specular" in bsdf.inputs:
+            bsdf.inputs["Specular"].default_value = 0.25
+
+    obj.data.materials.clear()
+    obj.data.materials.append(mat)
+    col.objects.link(obj)
+    return obj
 
 
 def _resolve_active_preset(props: Any, report: Optional[SceneReport] = None) -> PresetSpec:
@@ -2885,10 +3342,12 @@ def _colors_close(a: Sequence[float], b: Sequence[float], tol: float = 1e-3) -> 
 
 
 def _update_rig_live(self: Any, context: Any) -> None:
-    """Update intensity, warmth, HDRI rotation/strength, and backdrop color for THIS scene only.
+    """Scale intensity, contrast, warmth, HDRI, and backdrop live without losing manual edits.
 
-    Preserves custom per-light colors edited via the color picker or loaded from
-    custom presets (never clobbering them when dragging Intensity/HDRI sliders).
+    - Intensity scales each light's *current* energy by the ratio `new / old`
+      (never resets a manually edited 999 W light back to default power).
+    - Warmth only adjusts color temperature on non-manual lights and never touches power.
+    - Contrast scales fill vs. key/rim power & spread proportionally in real time.
     """
     if context is None or not hasattr(context, "scene"):
         return
@@ -2897,16 +3356,45 @@ def _update_rig_live(self: Any, context: Any) -> None:
     if props is None:
         return
 
+    new_int = max(0.001, float(props.intensity_mult))
+    old_int = max(0.001, float(getattr(props, "last_intensity_applied", new_int)))
+    int_changed = abs(new_int - old_int) > 1e-5
+    int_ratio = new_int / old_int if int_changed else 1.0
+
+    new_con = float(props.contrast)
+    old_con = float(getattr(props, "last_contrast_applied", new_con))
+    con_changed = abs(new_con - old_con) > 1e-5
+
     warmth_changed = abs(float(props.warmth) - float(getattr(props, "last_warmth_applied", 0.0))) > 1e-5
 
     for obj in _collect_managed_lights(scene):
-        base_power = float(obj.get(TAG_KEY_RATIO, obj.data.energy))
-        obj.data.energy = max(0.0, base_power * props.intensity_mult)
+        # 1. Scale current energy proportionally when Intensity changes
+        if int_changed:
+            obj.data.energy = max(0.0, float(obj.data.energy) * int_ratio)
 
+        # 2. Scale fill/key/rim energy & spread proportionally when Contrast changes
+        if con_changed:
+            role = str(obj.get(TAG_ROLE, ""))
+            if role == "FILL":
+                old_e = max(0.15, 1.0 - old_con * 0.65)
+                new_e = max(0.15, 1.0 - new_con * 0.65)
+                obj.data.energy = max(0.0, float(obj.data.energy) * (new_e / old_e))
+                old_s = max(0.6, 1.0 - old_con * 0.15)
+                new_s = max(0.6, 1.0 - new_con * 0.15)
+                if hasattr(obj.data, "size"):
+                    obj.data.size = max(0.01, float(obj.data.size) * (new_s / old_s))
+            elif role in ("KEY", "RIM", "RIM_L", "RIM_R", "BACK"):
+                old_e = max(0.5, 1.0 + old_con * 0.30)
+                new_e = max(0.5, 1.0 + new_con * 0.30)
+                obj.data.energy = max(0.0, float(obj.data.energy) * (new_e / old_e))
+                if hasattr(obj.data, "spread"):
+                    spread_deg = math.degrees(float(obj.data.spread)) - (new_con - old_con) * 28.0
+                    obj.data.spread = math.radians(max(30.0, min(160.0, spread_deg)))
+
+        # 3. Preserve manually edited colors and only apply Warmth when Warmth changes
         cur_col = [float(obj.data.color[0]), float(obj.data.color[1]), float(obj.data.color[2])]
         last_col = obj.get("sl_last_applied_color")
         if last_col is not None and not _colors_close(cur_col, last_col):
-            # User edited the color picker directly — lock it as manual!
             obj["sl_color_manual"] = True
             obj["sl_last_applied_color"] = cur_col
 
@@ -2917,6 +3405,10 @@ def _update_rig_live(self: Any, context: Any) -> None:
             obj.data.color = new_col
             obj["sl_last_applied_color"] = list(new_col)
 
+    if int_changed:
+        props.last_intensity_applied = new_int
+    if con_changed:
+        props.last_contrast_applied = new_con
     if warmth_changed:
         props.last_warmth_applied = float(props.warmth)
 
@@ -2949,13 +3441,12 @@ def _update_rig_live(self: Any, context: Any) -> None:
                     break
 
 
+
 # ---------------------------------------------------------------------------
-# Phase 4 Helpers: Preview Collection, Custom Preset Library, Auto-Exposure
+# Preview Collection & Fast Render Probe Helpers
 # ---------------------------------------------------------------------------
 
 _preview_collection: Any = None
-_custom_preset_enum_cache: List[Tuple[str, str, str]] = []
-
 
 def _get_preview_collection() -> Any:
     global _preview_collection
@@ -2978,67 +3469,6 @@ def _clear_preview_collection() -> None:
         except Exception:
             pass
         _preview_collection = None
-
-
-def get_custom_preset_dir(create: bool = False) -> str:
-    """Return user directory for saved Smart Studio Lighting JSON presets."""
-    try:
-        res = bpy.utils.user_resource("CONFIG", path=CUSTOM_PRESET_DIR_NAME, create=create)
-        if res:
-            return res
-    except Exception:
-        pass
-    fallback = os.path.join(tempfile.gettempdir(), CUSTOM_PRESET_DIR_NAME)
-    if create:
-        os.makedirs(fallback, exist_ok=True)
-    return fallback
-
-
-def get_preview_dir(create: bool = True) -> str:
-    """Return directory for Try All Looks thumbnails and contact sheet."""
-    fallback = os.path.join(tempfile.gettempdir(), PREVIEW_DIR_NAME)
-    if create:
-        os.makedirs(fallback, exist_ok=True)
-    return fallback
-
-
-def list_custom_presets() -> List[Tuple[str, str, str]]:
-    """Return sorted list of (slug, display_name, filepath) for saved custom presets."""
-    pdir = get_custom_preset_dir(create=False)
-    if not os.path.isdir(pdir):
-        return []
-    found: List[Tuple[str, str, str]] = []
-    for fn in sorted(os.listdir(pdir)):
-        if not fn.lower().endswith(".json"):
-            continue
-        fp = os.path.join(pdir, fn)
-        slug = os.path.splitext(fn)[0]
-        label = slug.replace("_", " ").title()
-        try:
-            with open(fp, "r", encoding="utf-8") as f:
-                data = deserialize_custom_preset(f.read())
-                label = data["name"]
-        except Exception:
-            continue
-        found.append((slug, label, fp))
-    return found
-
-
-def _custom_preset_enum_items(_self: Any, _context: Any) -> List[Tuple[str, str, str]]:
-    global _custom_preset_enum_cache
-    entries = list_custom_presets()
-    if not entries:
-        _custom_preset_enum_cache = [("__NONE__", "(No Saved Presets)", "Save a custom preset first")]
-    else:
-        seen_labels: Dict[str, int] = {}
-        items: List[Tuple[str, str, str]] = []
-        for slug, label, _ in entries:
-            count = seen_labels.get(label, 0) + 1
-            seen_labels[label] = count
-            display = label if count == 1 else f"{label} ({count})"
-            items.append((slug, display, f"Load custom preset '{display}' ({slug}.json)"))
-        _custom_preset_enum_cache = items
-    return _custom_preset_enum_cache
 
 
 def _capture_render_state(scene: Any) -> Dict[str, Any]:
@@ -3189,6 +3619,97 @@ def _collect_managed_lights(scene: Any = None) -> List[Any]:
     return [o for o in col.objects if o.type == "LIGHT" and o.get(TAG_HELPER, False) and o.get(TAG_MANAGED_LIGHT, False)]
 
 
+def _contrast_energy_mult(role: str, contrast: float) -> float:
+    """Return the energy multiplier applied by the contrast slider for a light role."""
+    if role == "FILL":
+        return max(0.15, 1.0 - contrast * 0.65)
+    if role in ("KEY", "RIM", "RIM_L", "RIM_R", "BACK"):
+        return max(0.5, 1.0 + contrast * 0.30)
+    return 1.0
+
+
+def _apply_product_exposure_stops(scene: Any, props: Any, product_key: Optional[str] = None) -> int:
+    """Apply non-compounding exposure stop offsets from `props.product_items` to matching lights.
+
+    For each light matched to a product item (or matching `TAG_PRODUCT_KEY`):
+      - `KEY` lights use `item.exposure_stops + item.key_exposure_stops`
+      - All other roles use `item.exposure_stops`
+      - Energy is always computed from stored unshifted `TAG_KEY_RATIO`:
+        `energy = base_power * (new_con / build_con) * (2 ** stops) * props.intensity_mult`
+    Returns the number of lights updated.
+    """
+    if scene is None or props is None:
+        return 0
+    items = getattr(props, "product_items", None)
+    if not items:
+        return 0
+
+    item_map: Dict[str, Any] = {}
+    for item in items:
+        pkey = str(getattr(item, "product_key", "")).strip()
+        if pkey and (product_key is None or pkey == product_key):
+            item_map[pkey] = item
+
+    if not item_map:
+        return 0
+
+    updated = 0
+    intensity = float(getattr(props, "intensity_mult", 1.0))
+    cur_con = float(getattr(props, "contrast", 0.0))
+    for lobj in _collect_managed_lights(scene):
+        pkey = str(lobj.get(TAG_PRODUCT_KEY, "")).strip()
+        item = item_map.get(pkey)
+        if item is None:
+            continue
+        base_power = float(lobj.get(TAG_KEY_RATIO, 0.0))
+        if base_power <= 0.0:
+            continue
+        role = str(lobj.get(TAG_ROLE, ""))
+        stops = float(getattr(item, "exposure_stops", 0.0))
+        if role == "KEY":
+            stops += float(getattr(item, "key_exposure_stops", 0.0))
+        build_con = float(lobj.get("sl_contrast_at_build", cur_con))
+        con_ratio = _contrast_energy_mult(role, cur_con) / _contrast_energy_mult(role, build_con)
+        lobj.data.energy = compute_stop_scaled_power(base_power * con_ratio, stops, intensity)
+        lobj[TAG_EXPOSURE_STOPS] = float(stops)
+        updated += 1
+    return updated
+
+
+def _update_product_exposure_stops(self: Any, context: Any) -> None:
+    """Live callback when a product's exposure_stops or key_exposure_stops changes."""
+    if context is None or not hasattr(context, "scene"):
+        return
+    scene = context.scene
+    props = getattr(scene, "studio_light_props", None)
+    if props is None:
+        return
+    pkey = str(getattr(self, "product_key", "")).strip()
+    if pkey:
+        _apply_product_exposure_stops(scene, props, product_key=pkey)
+
+
+def _update_light_exposure_stops(self: Any, context: Any) -> None:
+    """Live callback for a single managed light's non-compounding stop offset."""
+    if self is None or getattr(self, "type", "") != "LIGHT" or getattr(self, "data", None) is None:
+        return
+    if not self.get(TAG_MANAGED_LIGHT, False):
+        return
+    base_power = float(self.get(TAG_KEY_RATIO, 0.0))
+    if base_power <= 0.0:
+        return
+    scene = getattr(context, "scene", None) if context is not None else None
+    props = getattr(scene, "studio_light_props", None) if scene is not None else None
+    intensity = float(getattr(props, "intensity_mult", 1.0)) if props is not None else 1.0
+    cur_con = float(getattr(props, "contrast", 0.0)) if props is not None else 0.0
+    build_con = float(self.get("sl_contrast_at_build", cur_con))
+    role = str(self.get(TAG_ROLE, ""))
+    con_ratio = _contrast_energy_mult(role, cur_con) / _contrast_energy_mult(role, build_con)
+    stops = float(getattr(self, "sl_exposure_stops", 0.0))
+    self.data.energy = compute_stop_scaled_power(base_power * con_ratio, stops, intensity)
+    self[TAG_EXPOSURE_STOPS] = stops
+
+
 def _restore_pre_solo_states(props: Any, scene: Any = None) -> None:
     for lobj in _collect_managed_lights(scene):
         if TAG_PRE_SOLO_MUTED in lobj:
@@ -3198,411 +3719,9 @@ def _restore_pre_solo_states(props: Any, scene: Any = None) -> None:
             del lobj[TAG_PRE_SOLO_MUTED]
     props.solo_light_name = ""
 
-
-def _capture_current_preset_data(scene: Any, props: Any, name: str) -> Dict[str, Any]:
-    """Capture settings and per-light overrides from the active scene's rig."""
-    settings = {
-        "preset": props.active_preset_key or props.preset,
-        "intensity_mult": float(props.intensity_mult),
-        "contrast": float(props.contrast),
-        "warmth": float(props.warmth),
-        "hdri_mode": props.hdri_mode,
-        "builtin_hdri": props.builtin_hdri,
-        "custom_hdri_path": props.custom_hdri_path,
-        "hdri_strength_mult": float(props.hdri_strength_mult),
-        "hdri_rotation": float(props.hdri_rotation),
-        "use_camera_bg_override": bool(props.use_camera_bg_override),
-        "camera_bg_color_manual": bool(props.camera_bg_color_manual),
-        "camera_bg_color": list(props.camera_bg_color),
-        "add_backdrop": bool(props.add_backdrop),
-        "backdrop_color_manual": bool(props.backdrop_color_manual),
-        "backdrop_color": list(props.backdrop_color),
-        "view_transform": str(scene.view_settings.view_transform),
-        "look": str(scene.view_settings.look),
-        "exposure": float(scene.view_settings.exposure),
-    }
-    lights: List[Dict[str, Any]] = []
-    for lobj in _collect_managed_lights(scene):
-        ldata = lobj.data
-        cur_col = [float(ldata.color[0]), float(ldata.color[1]), float(ldata.color[2])]
-        last_col = lobj.get("sl_last_applied_color")
-        is_manual = bool(lobj.get("sl_color_manual", False))
-        if last_col is not None and not _colors_close(cur_col, last_col):
-            is_manual = True
-        entry: Dict[str, Any] = {
-            "role": str(lobj.get(TAG_ROLE, lobj.name)),
-            "energy": float(ldata.energy),
-            "color": cur_col,
-            "color_manual": is_manual,
-            "base_color": list(lobj.get(TAG_BASE_COLOR, (1.0, 1.0, 1.0))),
-            "kelvin": float(lobj.get("sl_kelvin", 5500.0)),
-            "muted": bool(lobj.hide_render),
-            "size_x": float(ldata.size),
-        }
-        if hasattr(ldata, "size_y"):
-            entry["size_y"] = float(ldata.size_y)
-        if hasattr(ldata, "spread"):
-            entry["spread_deg"] = math.degrees(float(ldata.spread))
-        lights.append(entry)
-    return serialize_custom_preset(name, settings, lights)
-
-
-def _apply_custom_preset_data(scene: Any, props: Any, data: Dict[str, Any]) -> None:
-    """Apply deserialized custom preset settings and per-light overrides."""
-    s = data["settings"]
-    base_key = s.get("preset", "SOFT_PRODUCT")
-    if base_key in PRESETS:
-        props.preset = base_key
-    elif base_key == "AUTO":
-        props.preset = "AUTO"
-
-    # Sync last_warmth_applied BEFORE setting warmth so update callback doesn't clobber colors
-    if "warmth" in s:
-        props.last_warmth_applied = float(s["warmth"])
-
-    # Set scalar fields safely
-    for key in (
-        "intensity_mult",
-        "contrast",
-        "warmth",
-        "hdri_strength_mult",
-        "hdri_rotation",
-    ):
-        if key in s:
-            setattr(props, key, float(s[key]))
-    for key in ("hdri_mode", "builtin_hdri", "custom_hdri_path"):
-        if key in s:
-            setattr(props, key, str(s[key]))
-    for key in (
-        "use_camera_bg_override",
-        "camera_bg_color_manual",
-        "add_backdrop",
-        "backdrop_color_manual",
-    ):
-        if key in s:
-            setattr(props, key, bool(s[key]))
-    if "camera_bg_color" in s and len(s["camera_bg_color"]) == 3:
-        props.camera_bg_color = tuple(float(c) for c in s["camera_bg_color"])
-    if "backdrop_color" in s and len(s["backdrop_color"]) == 3:
-        props.backdrop_color = tuple(float(c) for c in s["backdrop_color"])
-
-    # Rebuild rig first using base preset settings
-    bpy.ops.studio_light.setup()
-
-    # Then apply exact per-light overrides by role
-    by_role = {str(lt.get("role", "")): lt for lt in data.get("lights", [])}
-    _restore_pre_solo_states(props, scene)
-    for lobj in _collect_managed_lights(scene):
-        role = str(lobj.get(TAG_ROLE, ""))
-        if role not in by_role:
-            continue
-        ov = by_role[role]
-        ldata = lobj.data
-        if "energy" in ov:
-            ldata.energy = max(0.0, float(ov["energy"]))
-            lobj[TAG_KEY_RATIO] = max(0.0, float(ov["energy"])) / max(1e-4, float(props.intensity_mult))
-        if "kelvin" in ov:
-            lobj["sl_kelvin"] = float(ov["kelvin"])
-        if "base_color" in ov and len(ov["base_color"]) == 3:
-            lobj[TAG_BASE_COLOR] = [float(c) for c in ov["base_color"]]
-        if "color" in ov and len(ov["color"]) == 3:
-            col_tup = tuple(max(0.0, float(c)) for c in ov["color"])
-            ldata.color = col_tup
-            lobj["sl_last_applied_color"] = list(col_tup)
-            lobj["sl_color_manual"] = bool(ov.get("color_manual", True))
-        if "size_x" in ov:
-            ldata.size = max(0.01, float(ov["size_x"]))
-        if "size_y" in ov and hasattr(ldata, "size_y"):
-            ldata.size_y = max(0.01, float(ov["size_y"]))
-        if "spread_deg" in ov and hasattr(ldata, "spread"):
-            ldata.spread = math.radians(max(10.0, min(180.0, float(ov["spread_deg"]))))
-        if "muted" in ov:
-            muted = bool(ov["muted"])
-            lobj.hide_viewport = muted
-            lobj.hide_render = muted
-
-    if "view_transform" in s or "look" in s or "exposure" in s:
-        _save_original_color_mgmt(scene, props)
-        if "view_transform" in s and s["view_transform"]:
-            try:
-                scene.view_settings.view_transform = str(s["view_transform"])
-            except Exception:
-                pass
-        if "look" in s and s["look"]:
-            try:
-                scene.view_settings.look = str(s["look"])
-            except Exception:
-                pass
-        if "exposure" in s:
-            scene.view_settings.exposure = float(s["exposure"])
-
-
 # ---------------------------------------------------------------------------
-# Property Group
+# Module: studio_lighting/operators.py
 # ---------------------------------------------------------------------------
-
-
-class StudioLightProperties(bpy.types.PropertyGroup):
-    preset: EnumProperty(
-        name="Preset",
-        description="Studio lighting mood preset",
-        items=PRESET_ENUM_ITEMS,
-        default="AUTO",
-    )
-    use_selected: BoolProperty(
-        name="Selected Objects Only",
-        description="Analyze and frame selected mesh objects (falls back to all visible meshes)",
-        default=True,
-    )
-    intensity_mult: FloatProperty(
-        name="Intensity",
-        description="Overall multiplier for studio rig lights",
-        default=1.0,
-        min=0.05,
-        max=5.0,
-        soft_max=3.0,
-        update=_update_rig_live,
-    )
-    contrast: FloatProperty(
-        name="Contrast",
-        description="Balance between fill light and key/rim sculpting (-1 soft, +1 dramatic)",
-        default=0.0,
-        min=-1.0,
-        max=1.0,
-    )
-    warmth: FloatProperty(
-        name="Warmth",
-        description="Shift color temperature cooler (-1) or warmer (+1)",
-        default=0.0,
-        min=-1.0,
-        max=1.0,
-        update=_update_rig_live,
-    )
-    hdri_mode: EnumProperty(
-        name="HDRI Mode",
-        description="Environment lighting source",
-        items=HDRI_MODE_ITEMS,
-        default="AUTO",
-    )
-    builtin_hdri: EnumProperty(
-        name="Built-in HDRI",
-        description="Choose one of Blender's bundled studio/world HDRIs",
-        items=BUILTIN_HDRI_ENUM_ITEMS,
-        default="studio.exr",
-    )
-    custom_hdri_path: StringProperty(
-        name="Custom HDRI",
-        description="Path to an .hdr, .exr, or equirectangular image file",
-        default="",
-        subtype="FILE_PATH",
-    )
-    hdri_strength_mult: FloatProperty(
-        name="HDRI Strength",
-        description="Multiplier for the HDRI environment strength",
-        default=1.0,
-        min=0.0,
-        max=4.0,
-        update=_update_rig_live,
-    )
-    hdri_rotation: FloatProperty(
-        name="HDRI Rotation",
-        description="Additional horizontal rotation of the HDRI in degrees",
-        default=0.0,
-        min=-180.0,
-        max=180.0,
-        subtype="NONE",
-        update=_update_rig_live,
-    )
-    use_camera_bg_override: BoolProperty(
-        name="Clean Camera Background",
-        description="Keep HDRI reflections on objects while showing a clean solid studio color to the camera",
-        default=True,
-    )
-    camera_bg_color_manual: BoolProperty(
-        name="Custom BG Color",
-        description="Override the preset's camera background color",
-        default=False,
-    )
-    camera_bg_color: FloatVectorProperty(
-        name="Camera BG Color",
-        subtype="COLOR",
-        size=3,
-        default=(0.03, 0.032, 0.038),
-        min=0.0,
-        max=1.0,
-        update=_update_rig_live,
-    )
-    add_backdrop: BoolProperty(
-        name="Add Studio Cyclorama",
-        description="Create a smooth curved studio sweep backdrop scaled and aligned to the subject",
-        default=False,
-    )
-    backdrop_color_manual: BoolProperty(
-        name="Custom Backdrop Color",
-        description="Override the preset's cyclorama surface color",
-        default=False,
-    )
-    backdrop_color: FloatVectorProperty(
-        name="Backdrop Color",
-        subtype="COLOR",
-        size=3,
-        default=(0.14, 0.145, 0.155),
-        min=0.0,
-        max=1.0,
-        update=_update_rig_live,
-    )
-    mute_existing_lights: BoolProperty(
-        name="Mute Existing Lights",
-        description="Temporarily hide non-rig scene lights so they don't compete with the studio rig",
-        default=True,
-    )
-    configure_color_mgmt: BoolProperty(
-        name="Configure Color Management",
-        description="Automatically set AgX (or Filmic fallback) and matching contrast look",
-        default=True,
-    )
-    auto_exposure_on_setup: BoolProperty(
-        name="Auto Exposure on Setup",
-        description="Run a fast low-resolution linear test render during setup to dial in exposure",
-        default=False,
-    )
-    auto_exposure_target: FloatProperty(
-        name="Target Brightness",
-        description="Target linear midtone luminance for Auto Exposure (default 0.22)",
-        default=0.22,
-        min=0.05,
-        max=0.65,
-    )
-    custom_preset_name: StringProperty(
-        name="Preset Name",
-        description="Name for saving the current studio rig as a custom preset",
-        default="My Studio Look",
-    )
-    saved_preset_enum: EnumProperty(
-        name="Saved Presets",
-        description="Custom studio presets stored on disk",
-        items=_custom_preset_enum_items,
-    )
-    preview_resolution: bpy.props.IntProperty(
-        name="Preview Size",
-        description="Thumbnail resolution (px) for Try All Looks",
-        default=192,
-        min=64,
-        max=512,
-    )
-    preview_samples: bpy.props.IntProperty(
-        name="Preview Samples",
-        description="Samples per thumbnail for Try All Looks",
-        default=8,
-        min=2,
-        max=64,
-    )
-    solo_light_name: StringProperty(default="")
-    has_look_previews: BoolProperty(default=False)
-    last_contact_sheet_path: StringProperty(default="")
-    last_exposure_info: StringProperty(default="")
-
-    # Read-only analysis snapshot & non-destructive backup stored on the scene
-    has_analysis: BoolProperty(default=False)
-    rig_collection: PointerProperty(type=bpy.types.Collection)
-    rig_world: PointerProperty(type=bpy.types.World)
-    rig_backdrop_mat: PointerProperty(type=bpy.types.Material)
-    rig_target: PointerProperty(type=bpy.types.Object)
-    rig_camera: PointerProperty(type=bpy.types.Object)
-    last_warmth_applied: FloatProperty(default=0.0)
-    has_saved_world: BoolProperty(default=False)
-    previous_world: PointerProperty(type=bpy.types.World)
-    previous_world_name: StringProperty(default="")
-    previous_world_had_fake_user: BoolProperty(default=False)
-    has_saved_color_mgmt: BoolProperty(default=False)
-    previous_view_transform: StringProperty(default="")
-    previous_look: StringProperty(default="")
-    previous_exposure: FloatProperty(default=0.0)
-    has_saved_camera: BoolProperty(default=False)
-    previous_camera: PointerProperty(type=bpy.types.Object)
-    camera_angle: EnumProperty(
-        name="Camera Angle",
-        description="Preset camera framing angle around the subject",
-        items=CAMERA_ANGLE_ITEMS,
-        default="THREE_QUARTER",
-    )
-    camera_lens_mm: FloatProperty(
-        name="Lens (mm)",
-        description="Focal length for the auto-framed camera",
-        default=85.0,
-        min=18.0,
-        max=200.0,
-    )
-    camera_margin: FloatProperty(
-        name="Margin",
-        description="Framing margin multiplier around the subject bounding box",
-        default=1.22,
-        min=1.05,
-        max=2.0,
-    )
-    active_preset_key: StringProperty(default="")
-    last_preset_key: StringProperty(default="")
-    last_preset_label: StringProperty(default="")
-    last_hdri_used: StringProperty(default="")
-    last_summary: StringProperty(default="")
-    last_scale_info: StringProperty(default="")
-    last_surface_info: StringProperty(default="")
-    last_reason: StringProperty(default="")
-    last_camera_info: StringProperty(default="")
-    last_key_watts: FloatProperty(default=0.0)
-
-
-def _store_report(
-    props: Any,
-    report: SceneReport,
-    preset: PresetSpec,
-    hdri_used: str = "",
-    user_override: bool = False,
-) -> None:
-    props.has_analysis = True
-    props.last_preset_key = preset.key
-    props.last_preset_label = preset.label
-    props.last_hdri_used = hdri_used or report.recommended_hdri
-    extra_parts = [f"{report.subject_count} obj"]
-    if report.instanced_count > 0:
-        extra_parts.append(f"{report.instanced_count} inst")
-    if report.non_mesh_count > 0:
-        extra_parts.append(f"{report.non_mesh_count} non-mesh")
-    props.last_scale_info = (
-        f"{report.scale_class.title()} · {format_size(report.dominant_size)} "
-        f"({report.shape_class.title()}, {', '.join(extra_parts)})"
-    )
-    if report.used_fallback:
-        props.last_scale_info = "Default Studio Scale (no geometry found)"
-    mats = report.materials
-    if mats.material_count > 0:
-        tex_tag = f" · {mats.textured_count} tex" if mats.textured_count > 0 else ""
-        dom_tag = (
-            f" · {mats.dominant_material} {round(mats.dominant_share * 100)}%"
-            if mats.dominant_material and mats.material_count > 1
-            else ""
-        )
-        props.last_surface_info = (
-            f"{report.surface_profile.replace('_', ' ').title()} "
-            f"(Metal {mats.avg_metallic:.2f} · Rough {mats.avg_roughness:.2f} · Lum {mats.avg_albedo_lum:.2f}{tex_tag}{dom_tag})"
-        )
-    else:
-        props.last_surface_info = "Balanced (no materials)"
-    props.last_reason = explain_preset_choice(report, preset.key, user_override=user_override)
-    if report.has_camera:
-        props.last_camera_info = (
-            f"Active Camera ({report.camera_focal_length:.0f} mm · {report.camera_elevation_deg:.0f}° elev)"
-        )
-    else:
-        props.last_camera_info = "No camera (using viewport/front axis)"
-    props.last_key_watts = report.estimated_key_watts
-    props.last_summary = f"{report.summary_text} [{props.last_reason}]"
-
-
-# ---------------------------------------------------------------------------
-# Operators
-# ---------------------------------------------------------------------------
-
 
 class STUDIO_LIGHT_OT_setup(bpy.types.Operator):
     """Analyze the scene and build a calibrated studio lighting rig + HDRI in one click"""
@@ -3620,7 +3739,12 @@ class STUDIO_LIGHT_OT_setup(bpy.types.Operator):
         if props.configure_color_mgmt:
             _save_original_color_mgmt(scene, props)
 
-        report = analyze_scene(context, use_selected=props.use_selected)
+        per_product = bool(getattr(props, "per_product_mode", False))
+        product_entries = []
+        if per_product:
+            report, product_entries = analyze_individual_products(context, use_selected=props.use_selected)
+        else:
+            report = analyze_scene(context, use_selected=props.use_selected)
         preset_key = report.recommended_preset if props.preset == "AUTO" else props.preset
         preset = PRESETS.get(preset_key, PRESETS["SOFT_PRODUCT"])
 
@@ -3632,18 +3756,110 @@ class STUDIO_LIGHT_OT_setup(bpy.types.Operator):
 
         # Build / rebuild this scene's rig collection cleanly (keeps user objects & auto camera!)
         col = _get_or_create_rig_collection(scene)
+        preserved_transforms = {}
+        if bool(getattr(props, "keep_light_positions", False)):
+            for lobj in _collect_managed_lights(scene):
+                role = str(lobj.get(TAG_ROLE, ""))
+                pkey_prev = str(lobj.get(TAG_PRODUCT_KEY, ""))
+                if role:
+                    preserved_transforms[(pkey_prev, role)] = {
+                        "location": tuple(lobj.location),
+                        "rotation_mode": str(lobj.rotation_mode),
+                        "rotation_euler": tuple(lobj.rotation_euler),
+                        "rotation_quaternion": tuple(lobj.rotation_quaternion),
+                        "scale": tuple(lobj.scale),
+                    }
+
         _clear_rig_objects(col, scene=scene, keep_camera=True)
 
-        target_obj = _create_target_empty(col, report.center, report.radius)
-        props.rig_target = target_obj
+        props.last_intensity_applied = float(props.intensity_mult)
+        props.last_contrast_applied = float(props.contrast)
         props.last_warmth_applied = float(props.warmth)
 
         key_power = 0.0
-        for spec in preset.lights:
-            adapted = adjust_light_for_scene(spec, report, props.contrast)
-            _, power = _create_area_light(col, target_obj, adapted, report, report.exposure_comp, props)
-            if spec.role == "KEY":
-                key_power = power
+        if per_product and product_entries:
+            # Preserve existing per-product stop offsets across rebuilds
+            existing_by_obj = {
+                item.obj.name: (float(item.exposure_stops), float(item.key_exposure_stops))
+                for item in props.product_items
+                if item.obj is not None
+            }
+            existing_by_key = {
+                str(item.product_key): (float(item.exposure_stops), float(item.key_exposure_stops))
+                for item in props.product_items
+            }
+            props.product_items.clear()
+            seen_keys = set()
+            first_target = None
+
+            for prod_obj, prod_report in product_entries:
+                pkey = slugify_preset_name(prod_obj.name)
+                base_key = pkey
+                idx = 2
+                while pkey in seen_keys:
+                    pkey = f"{base_key}_{idx}"
+                    idx += 1
+                seen_keys.add(pkey)
+
+                item = props.product_items.add()
+                item.obj = prod_obj
+                item.product_key = pkey
+                item.label = prod_obj.name
+                saved = existing_by_obj.get(prod_obj.name) or existing_by_key.get(pkey)
+                if saved is not None:
+                    item.exposure_stops = saved[0]
+                    item.key_exposure_stops = saved[1]
+
+                t_obj = _create_target_empty(
+                    col,
+                    prod_report.center,
+                    prod_report.radius,
+                    name=f"SL_{pkey}_Target",
+                    product_key=pkey,
+                )
+                if first_target is None:
+                    first_target = t_obj
+
+                for spec in preset.lights:
+                    adapted = adjust_light_for_scene(spec, prod_report, props.contrast)
+                    lobj, power = _create_area_light(
+                        col,
+                        t_obj,
+                        adapted,
+                        prod_report,
+                        prod_report.exposure_comp,
+                        props,
+                        product_key=pkey,
+                        name_prefix=f"SL_{pkey}",
+                    )
+                    lobj["sl_product_label"] = prod_obj.name
+                    tr = preserved_transforms.get((pkey, spec.role))
+                    if tr is not None:
+                        lobj.location = tr["location"]
+                        lobj.rotation_mode = tr["rotation_mode"]
+                        lobj.rotation_euler = tr["rotation_euler"]
+                        lobj.rotation_quaternion = tr["rotation_quaternion"]
+                        lobj.scale = tr["scale"]
+                    if spec.role == "KEY" and key_power == 0.0:
+                        key_power = power
+
+            props.rig_target = first_target
+        else:
+            target_obj = _create_target_empty(col, report.center, report.radius)
+            props.rig_target = target_obj
+
+            for spec in preset.lights:
+                adapted = adjust_light_for_scene(spec, report, props.contrast)
+                lobj, power = _create_area_light(col, target_obj, adapted, report, report.exposure_comp, props)
+                tr = preserved_transforms.get(("", spec.role))
+                if tr is not None:
+                    lobj.location = tr["location"]
+                    lobj.rotation_mode = tr["rotation_mode"]
+                    lobj.rotation_euler = tr["rotation_euler"]
+                    lobj.rotation_quaternion = tr["rotation_quaternion"]
+                    lobj.scale = tr["scale"]
+                if spec.role == "KEY":
+                    key_power = power
 
         report.estimated_key_watts = key_power
         report.summary_text = build_summary_text(report, preset.label)
@@ -3660,6 +3876,9 @@ class STUDIO_LIGHT_OT_setup(bpy.types.Operator):
 
         props.solo_light_name = ""
         props.active_preset_key = preset.key
+
+        # Reapply any per-product stop offsets non-compoundingly after rebuilding
+        _apply_product_exposure_stops(scene, props)
 
         if props.auto_exposure_on_setup and getattr(scene, "camera", None) is not None:
             _save_original_color_mgmt(scene, props)
@@ -3870,6 +4089,85 @@ class STUDIO_LIGHT_OT_reset_solo(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class STUDIO_LIGHT_OT_sync_products(bpy.types.Operator):
+    """Sync the per-product exposure list from selected hero objects (preserves existing stops)"""
+
+    bl_idname = "studio_light.sync_products"
+    bl_label = "Sync Products"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context: Any) -> set:
+        scene = context.scene
+        props = scene.studio_light_props
+        candidates = [
+            o for o in getattr(context, "selected_objects", [])
+            if not _is_helper_object(o) and o.type in SUPPORTED_HERO_TYPES
+        ]
+        if not candidates:
+            candidates = [
+                o for o in scene.objects
+                if not _is_helper_object(o) and o.type in SUPPORTED_HERO_TYPES and not o.hide_render
+            ]
+        if not candidates:
+            self.report({"WARNING"}, "No product objects found to sync.")
+            return {"CANCELLED"}
+
+        existing_by_key = {
+            str(item.product_key): (float(item.exposure_stops), float(item.key_exposure_stops))
+            for item in props.product_items
+        }
+        existing_by_obj = {
+            item.obj.name: (float(item.exposure_stops), float(item.key_exposure_stops))
+            for item in props.product_items
+            if item.obj is not None
+        }
+
+        props.product_items.clear()
+        seen_keys = set()
+        for obj in candidates:
+            pkey = slugify_preset_name(obj.name)
+            base_key = pkey
+            idx = 2
+            while pkey in seen_keys:
+                pkey = f"{base_key}_{idx}"
+                idx += 1
+            seen_keys.add(pkey)
+
+            item = props.product_items.add()
+            item.obj = obj
+            item.product_key = pkey
+            item.label = obj.name
+            saved = existing_by_obj.get(obj.name) or existing_by_key.get(pkey)
+            if saved is not None:
+                item.exposure_stops = saved[0]
+                item.key_exposure_stops = saved[1]
+
+        self.report({"INFO"}, f"Synced {len(props.product_items)} product(s) for exposure offsets.")
+        return {"FINISHED"}
+
+
+class STUDIO_LIGHT_OT_reset_product_stops(bpy.types.Operator):
+    """Reset all per-product and per-light exposure offsets back to 0.0 stops"""
+
+    bl_idname = "studio_light.reset_product_stops"
+    bl_label = "Reset Stops"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context: Any) -> set:
+        scene = context.scene
+        props = scene.studio_light_props
+        for item in props.product_items:
+            item.exposure_stops = 0.0
+            item.key_exposure_stops = 0.0
+        for lobj in _collect_managed_lights(scene):
+            if hasattr(lobj, "sl_exposure_stops"):
+                lobj.sl_exposure_stops = 0.0
+            lobj[TAG_EXPOSURE_STOPS] = 0.0
+        _apply_product_exposure_stops(scene, props)
+        self.report({"INFO"}, "Reset all exposure offsets to 0.00 stops.")
+        return {"FINISHED"}
+
+
 class STUDIO_LIGHT_OT_save_preset(bpy.types.Operator):
     """Save the current studio lighting rig and tweaks as a custom JSON preset"""
 
@@ -4065,11 +4363,43 @@ class STUDIO_LIGHT_OT_try_all_looks(bpy.types.Operator):
             if o.type == "LIGHT" and not _is_helper_object(o)
         }
         had_rig = _get_rig_collection(scene) is not None
+        rig_col = _get_rig_collection(scene)
+        had_lights_before = bool(_collect_managed_lights(scene))
         saved_rig = (
             _capture_current_preset_data(scene, props, "_sl_try_all_looks_restore")
             if had_rig
             else None
         )
+        # Snapshot every existing rig object's transform, visibility, and light settings
+        saved_rig_objects: List[Tuple[str, Any, dict]] = []
+        if rig_col is not None:
+            for obj in rig_col.objects:
+                if not obj.get(TAG_HELPER, False):
+                    continue
+                snap = {
+                    "role": str(obj.get(TAG_ROLE, "")),
+                    "location": tuple(obj.location),
+                    "rotation_mode": str(obj.rotation_mode),
+                    "rotation_euler": tuple(obj.rotation_euler),
+                    "rotation_quaternion": tuple(obj.rotation_quaternion),
+                    "scale": tuple(obj.scale),
+                    "hide_viewport": bool(obj.hide_viewport),
+                    "hide_render": bool(obj.hide_render),
+                }
+                if obj.type == "LIGHT" and obj.data is not None:
+                    ldata = obj.data
+                    l_snap = {
+                        "energy": float(ldata.energy),
+                        "color": tuple(ldata.color),
+                        "shape": str(getattr(ldata, "shape", "RECTANGLE")),
+                        "size": float(getattr(ldata, "size", 1.0)),
+                    }
+                    if hasattr(ldata, "size_y"):
+                        l_snap["size_y"] = float(ldata.size_y)
+                    if hasattr(ldata, "spread"):
+                        l_snap["spread"] = float(ldata.spread)
+                    snap["light"] = l_snap
+                saved_rig_objects.append((obj.name, snap["role"], snap))
         saved_solo = props.solo_light_name
         saved_pre_solo = {
             o.name: bool(o[TAG_PRE_SOLO_MUTED])
@@ -4134,13 +4464,62 @@ class STUDIO_LIGHT_OT_try_all_looks(bpy.types.Operator):
                     bpy.data.images.remove(sheet_img)
                 created_sheet = sheet_path
         finally:
-            if saved_rig is not None:
+            if saved_rig is not None and had_lights_before:
                 _apply_custom_preset_data(scene, props, saved_rig)
+                # Reapply exact per-object transforms, visibility, and light settings
+                restored_col = _get_rig_collection(scene)
+                if restored_col is not None and saved_rig_objects:
+                    by_name = {o.name: o for o in restored_col.objects if o.get(TAG_HELPER, False)}
+                    by_role = {
+                        str(o.get(TAG_ROLE, "")): o
+                        for o in restored_col.objects
+                        if o.get(TAG_HELPER, False) and o.get(TAG_ROLE, "") != "AIM_OFFSET"
+                    }
+                    for orig_name, role, snap in saved_rig_objects:
+                        obj = by_name.get(orig_name) or (by_role.get(role) if role and role != "AIM_OFFSET" else None)
+                        if obj is None:
+                            continue
+                        obj.location = snap["location"]
+                        obj.rotation_mode = snap["rotation_mode"]
+                        obj.rotation_euler = snap["rotation_euler"]
+                        obj.rotation_quaternion = snap["rotation_quaternion"]
+                        obj.scale = snap["scale"]
+                        obj.hide_viewport = snap["hide_viewport"]
+                        obj.hide_render = snap["hide_render"]
+                        if "light" in snap and obj.type == "LIGHT" and obj.data is not None:
+                            ls = snap["light"]
+                            obj.data.energy = ls["energy"]
+                            obj.data.color = ls["color"]
+                            if hasattr(obj.data, "shape"):
+                                obj.data.shape = ls["shape"]
+                            if hasattr(obj.data, "size"):
+                                obj.data.size = ls["size"]
+                            if "size_y" in ls and hasattr(obj.data, "size_y"):
+                                obj.data.size_y = ls["size_y"]
+                            if "spread" in ls and hasattr(obj.data, "spread"):
+                                obj.data.spread = ls["spread"]
                 if saved_solo:
                     for lobj in _collect_managed_lights(scene):
                         if lobj.name in saved_pre_solo:
                             lobj[TAG_PRE_SOLO_MUTED] = saved_pre_solo[lobj.name]
                     props.solo_light_name = saved_solo
+            elif had_rig and not had_lights_before:
+                # Rig collection existed (e.g. Frame Camera only) with NO lights beforehand:
+                # remove all lights/helpers created by Try All Looks, keeping the camera intact!
+                cur_col = _get_rig_collection(scene)
+                if cur_col is not None:
+                    _clear_rig_objects(cur_col, scene=scene, keep_camera=True)
+                _restore_muted_lights(scene)
+                _restore_original_world(scene, props)
+                _restore_original_color_mgmt(scene, props)
+                scene.world = orig_world
+                if orig_world is not None and hasattr(orig_world, "use_fake_user"):
+                    orig_world.use_fake_user = orig_world_fake
+                for lname, (hr, hv) in orig_user_lights.items():
+                    lo = bpy.data.objects.get(lname)
+                    if lo is not None:
+                        lo.hide_render = hr
+                        lo.hide_viewport = hv
             elif had_rig:
                 bpy.ops.studio_light.setup()
             else:
@@ -4181,11 +4560,9 @@ class STUDIO_LIGHT_OT_try_all_looks(bpy.types.Operator):
         self.report({"INFO"}, f"Rendered {len(tiles)} look previews → {props.last_contact_sheet_path}")
         return {"FINISHED"}
 
-
 # ---------------------------------------------------------------------------
-# UI Panels (View3D > Sidebar (N) > Studio Light)
+# Module: studio_lighting/ui.py
 # ---------------------------------------------------------------------------
-
 
 def _draw_wrapped_text(
     layout: Any,
@@ -4264,10 +4641,8 @@ class STUDIO_LIGHT_PT_main(bpy.types.Panel):
         sliders.prop(props, "warmth", slider=True)
         sliders.prop(props, "contrast", slider=True)
         if has_rig:
-            hint = mood_box.row()
-            hint.alignment = "CENTER"
-            hint.enabled = False
-            hint.label(text="Contrast applies on rebuild", icon="INFO")
+            mood_box.prop(props, "keep_light_positions")
+        mood_box.prop(props, "per_product_mode")
 
         # Friendly Scene Sense Readout Card
         sense_box = layout.box()
@@ -4361,30 +4736,57 @@ class STUDIO_LIGHT_PT_lights(_StudioLightSubPanel, bpy.types.Panel):
             bar.operator("studio_light.reset_solo", text="Exit Solo Mode", icon="LOOP_BACK")
 
         col = layout.column(align=True)
-        for lobj in sorted(lights, key=lambda o: str(o.get(TAG_ROLE, o.name))):
-            role = str(lobj.get(TAG_ROLE, lobj.name)).replace("_", " ").title()
+        for lobj in sorted(lights, key=lambda o: (str(o.get("sl_product_label", "")), str(o.get(TAG_ROLE, o.name)))):
+            role_raw = str(lobj.get(TAG_ROLE, lobj.name)).replace("_", " ").title()
+            prod_lbl = str(lobj.get("sl_product_label", "")).strip()
+            role = f"{prod_lbl} · {role_raw}" if prod_lbl else role_raw
             is_muted = bool(lobj.hide_render)
             is_solo = (props.solo_light_name == lobj.name)
 
-            row = col.row(align=True)
-            tog = row.operator(
+            card = col.box()
+            card_col = card.column(align=True)
+
+            row1 = card_col.row(align=True)
+            tog = row1.operator(
                 "studio_light.toggle_light",
                 text="",
                 icon="HIDE_ON" if is_muted else "LIGHT_DATA",
                 depress=not is_muted,
             )
             tog.light_name = lobj.name
-            sol = row.operator("studio_light.solo_light", text="S", depress=is_solo)
+            sol = row1.operator("studio_light.solo_light", text="S", depress=is_solo)
             sol.light_name = lobj.name
-
-            lbl = row.row()
+            lbl = row1.row()
             lbl.enabled = not is_muted
             lbl.label(text=role)
+            swatch = row1.row(align=True)
+            swatch.enabled = not is_muted
+            swatch.prop(lobj.data, "color", text="")
 
-            ctrl = row.row(align=True)
-            ctrl.enabled = not is_muted
-            ctrl.prop(lobj.data, "energy", text="")
-            ctrl.prop(lobj.data, "color", text="")
+            row2 = card_col.row(align=True)
+            row2.enabled = not is_muted
+            row2.prop(lobj.data, "energy", text="W")
+            row2.prop(lobj, "sl_exposure_stops", text="EV", slider=True)
+
+        # Per-product exposure offsets (non-compounding: base * 2^stops)
+        layout.separator(factor=0.35)
+        prod_box = layout.box()
+        hdr = prod_box.row(align=True)
+        hdr.label(text="Product Exposure (Stops)", icon="SEQ_HISTOGRAM")
+        hdr.operator("studio_light.sync_products", text="", icon="FILE_REFRESH")
+        hdr.operator("studio_light.reset_product_stops", text="", icon="LOOP_BACK")
+
+        if len(props.product_items) > 0:
+            pcol = prod_box.column(align=True)
+            for item in props.product_items:
+                pcol.label(text=item.label or item.product_key)
+                prow = pcol.row(align=True)
+                prow.prop(item, "exposure_stops", text="All", slider=True)
+                prow.prop(item, "key_exposure_stops", text="Key", slider=True)
+        else:
+            hint = prod_box.row()
+            hint.enabled = False
+            hint.label(text="Select products & click Sync for stop offsets")
 
 
 class STUDIO_LIGHT_PT_camera(_StudioLightSubPanel, bpy.types.Panel):
@@ -4527,12 +4929,282 @@ class STUDIO_LIGHT_PT_advanced(_StudioLightSubPanel, bpy.types.Panel):
         rm.alert = _has_active_rig(scene, props)
         rm.operator("studio_light.remove", text="Remove All Studio Lights", icon="TRASH")
 
+# ---------------------------------------------------------------------------
+# Module: studio_lighting/__init__.py
+# ---------------------------------------------------------------------------
 
-# ---------------------------------------------------------------------------
-# Registration
-# ---------------------------------------------------------------------------
+# Re-export public symbols so tests & scripts can use `import studio_lighting as sl`
+
+class StudioLightProductItem(bpy.types.PropertyGroup):
+    """Per-product exposure offset settings (non-compounding stops from base energy)."""
+
+    obj: PointerProperty(
+        name="Product",
+        description="Hero product object this exposure offset belongs to",
+        type=bpy.types.Object,
+    )
+    product_key: StringProperty(
+        name="Product Key",
+        description="Stable key matching managed lights tagged with sl_product_key",
+        default="",
+    )
+    label: StringProperty(
+        name="Label",
+        description="Display label for this product",
+        default="",
+    )
+    exposure_stops: FloatProperty(
+        name="Stops",
+        description="Exposure offset in stops (energy = base * 2^stops, never compounds)",
+        default=0.0,
+        min=-4.0,
+        max=4.0,
+        soft_min=-2.0,
+        soft_max=2.0,
+        step=10,
+        precision=2,
+        update=_update_product_exposure_stops,
+    )
+    key_exposure_stops: FloatProperty(
+        name="Key Stops",
+        description="Extra exposure offset in stops applied only to this product's KEY light",
+        default=0.0,
+        min=-4.0,
+        max=4.0,
+        soft_min=-2.0,
+        soft_max=2.0,
+        step=10,
+        precision=2,
+        update=_update_product_exposure_stops,
+    )
+
+
+class StudioLightProperties(bpy.types.PropertyGroup):
+    preset: EnumProperty(
+        name="Preset",
+        description="Studio lighting mood preset",
+        items=PRESET_ENUM_ITEMS,
+        default="AUTO",
+    )
+    use_selected: BoolProperty(
+        name="Selected Objects Only",
+        description="Analyze and frame selected mesh objects (falls back to all visible meshes)",
+        default=True,
+    )
+    per_product_mode: BoolProperty(
+        name="Per-Product Rigs",
+        description="Build the same key/rim rig around each selected product from its own bounding box with a shared key side",
+        default=False,
+    )
+    intensity_mult: FloatProperty(
+        name="Intensity",
+        description="Overall multiplier for studio rig lights",
+        default=1.0,
+        min=0.05,
+        max=5.0,
+        soft_max=3.0,
+        update=_update_rig_live,
+    )
+    contrast: FloatProperty(
+        name="Contrast",
+        description="Balance between fill light and key/rim sculpting (-1 soft, +1 dramatic)",
+        default=0.0,
+        min=-1.0,
+        max=1.0,
+        update=_update_rig_live,
+    )
+    warmth: FloatProperty(
+        name="Warmth",
+        description="Shift color temperature cooler (-1) or warmer (+1)",
+        default=0.0,
+        min=-1.0,
+        max=1.0,
+        update=_update_rig_live,
+    )
+    hdri_mode: EnumProperty(
+        name="HDRI Mode",
+        description="Environment lighting source",
+        items=HDRI_MODE_ITEMS,
+        default="AUTO",
+    )
+    builtin_hdri: EnumProperty(
+        name="Built-in HDRI",
+        description="Choose one of Blender's bundled studio/world HDRIs",
+        items=BUILTIN_HDRI_ENUM_ITEMS,
+        default="studio.exr",
+    )
+    custom_hdri_path: StringProperty(
+        name="Custom HDRI",
+        description="Path to an .hdr, .exr, or equirectangular image file",
+        default="",
+        subtype="FILE_PATH",
+    )
+    hdri_strength_mult: FloatProperty(
+        name="HDRI Strength",
+        description="Multiplier for the HDRI environment strength",
+        default=1.0,
+        min=0.0,
+        max=4.0,
+        update=_update_rig_live,
+    )
+    hdri_rotation: FloatProperty(
+        name="HDRI Rotation",
+        description="Additional horizontal rotation of the HDRI in degrees",
+        default=0.0,
+        min=-180.0,
+        max=180.0,
+        subtype="NONE",
+        update=_update_rig_live,
+    )
+    use_camera_bg_override: BoolProperty(
+        name="Clean Camera Background",
+        description="Keep HDRI reflections on objects while showing a clean solid studio color to the camera",
+        default=True,
+    )
+    camera_bg_color_manual: BoolProperty(
+        name="Custom BG Color",
+        description="Override the preset's camera background color",
+        default=False,
+    )
+    camera_bg_color: FloatVectorProperty(
+        name="Camera BG Color",
+        subtype="COLOR",
+        size=3,
+        default=(0.03, 0.032, 0.038),
+        min=0.0,
+        max=1.0,
+        update=_update_rig_live,
+    )
+    add_backdrop: BoolProperty(
+        name="Add Studio Cyclorama",
+        description="Create a smooth curved studio sweep backdrop scaled and aligned to the subject",
+        default=False,
+    )
+    backdrop_color_manual: BoolProperty(
+        name="Custom Backdrop Color",
+        description="Override the preset's cyclorama surface color",
+        default=False,
+    )
+    backdrop_color: FloatVectorProperty(
+        name="Backdrop Color",
+        subtype="COLOR",
+        size=3,
+        default=(0.14, 0.145, 0.155),
+        min=0.0,
+        max=1.0,
+        update=_update_rig_live,
+    )
+    mute_existing_lights: BoolProperty(
+        name="Mute Existing Lights",
+        description="Temporarily hide non-rig scene lights so they don't compete with the studio rig",
+        default=True,
+    )
+    configure_color_mgmt: BoolProperty(
+        name="Configure Color Management",
+        description="Automatically set AgX (or Filmic fallback) and matching contrast look",
+        default=True,
+    )
+    auto_exposure_on_setup: BoolProperty(
+        name="Auto Exposure on Setup",
+        description="Run a fast low-resolution linear test render during setup to dial in exposure",
+        default=False,
+    )
+    auto_exposure_target: FloatProperty(
+        name="Target Brightness",
+        description="Target linear midtone luminance for Auto Exposure (default 0.22)",
+        default=0.22,
+        min=0.05,
+        max=0.65,
+    )
+    custom_preset_name: StringProperty(
+        name="Preset Name",
+        description="Name for saving the current studio rig as a custom preset",
+        default="My Studio Look",
+    )
+    saved_preset_enum: EnumProperty(
+        name="Saved Presets",
+        description="Custom studio presets stored on disk",
+        items=_custom_preset_enum_items,
+    )
+    preview_resolution: bpy.props.IntProperty(
+        name="Preview Size",
+        description="Thumbnail resolution (px) for Try All Looks",
+        default=192,
+        min=64,
+        max=512,
+    )
+    preview_samples: bpy.props.IntProperty(
+        name="Preview Samples",
+        description="Samples per thumbnail for Try All Looks",
+        default=8,
+        min=2,
+        max=64,
+    )
+    solo_light_name: StringProperty(default="")
+    has_look_previews: BoolProperty(default=False)
+    last_contact_sheet_path: StringProperty(default="")
+    last_exposure_info: StringProperty(default="")
+
+    # Read-only analysis snapshot & non-destructive backup stored on the scene
+    has_analysis: BoolProperty(default=False)
+    rig_collection: PointerProperty(type=bpy.types.Collection)
+    rig_world: PointerProperty(type=bpy.types.World)
+    rig_backdrop_mat: PointerProperty(type=bpy.types.Material)
+    rig_target: PointerProperty(type=bpy.types.Object)
+    rig_camera: PointerProperty(type=bpy.types.Object)
+    last_intensity_applied: FloatProperty(default=1.0)
+    last_contrast_applied: FloatProperty(default=0.0)
+    last_warmth_applied: FloatProperty(default=0.0)
+    keep_light_positions: BoolProperty(
+        name="Keep Light Positions",
+        description="Preserve moved/rotated studio light positions when rebuilding the rig",
+        default=True,
+    )
+    has_saved_world: BoolProperty(default=False)
+    previous_world: PointerProperty(type=bpy.types.World)
+    previous_world_name: StringProperty(default="")
+    previous_world_had_fake_user: BoolProperty(default=False)
+    has_saved_color_mgmt: BoolProperty(default=False)
+    previous_view_transform: StringProperty(default="")
+    previous_look: StringProperty(default="")
+    previous_exposure: FloatProperty(default=0.0)
+    has_saved_camera: BoolProperty(default=False)
+    previous_camera: PointerProperty(type=bpy.types.Object)
+    camera_angle: EnumProperty(
+        name="Camera Angle",
+        description="Preset camera framing angle around the subject",
+        items=CAMERA_ANGLE_ITEMS,
+        default="THREE_QUARTER",
+    )
+    camera_lens_mm: FloatProperty(
+        name="Lens (mm)",
+        description="Focal length for the auto-framed camera",
+        default=85.0,
+        min=18.0,
+        max=200.0,
+    )
+    camera_margin: FloatProperty(
+        name="Margin",
+        description="Framing margin multiplier around the subject bounding box",
+        default=1.22,
+        min=1.05,
+        max=2.0,
+    )
+    active_preset_key: StringProperty(default="")
+    last_preset_key: StringProperty(default="")
+    last_preset_label: StringProperty(default="")
+    last_hdri_used: StringProperty(default="")
+    last_summary: StringProperty(default="")
+    last_scale_info: StringProperty(default="")
+    last_surface_info: StringProperty(default="")
+    last_reason: StringProperty(default="")
+    last_camera_info: StringProperty(default="")
+    last_key_watts: FloatProperty(default=0.0)
+    product_items: CollectionProperty(type=StudioLightProductItem)
+
 
 CLASSES = (
+    StudioLightProductItem,
     StudioLightProperties,
     STUDIO_LIGHT_OT_setup,
     STUDIO_LIGHT_OT_analyze,
@@ -4542,6 +5214,8 @@ CLASSES = (
     STUDIO_LIGHT_OT_toggle_light,
     STUDIO_LIGHT_OT_solo_light,
     STUDIO_LIGHT_OT_reset_solo,
+    STUDIO_LIGHT_OT_sync_products,
+    STUDIO_LIGHT_OT_reset_product_stops,
     STUDIO_LIGHT_OT_save_preset,
     STUDIO_LIGHT_OT_load_preset,
     STUDIO_LIGHT_OT_delete_preset,
@@ -4563,10 +5237,24 @@ def register() -> None:
     for cls in CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.Scene.studio_light_props = PointerProperty(type=StudioLightProperties)
+    bpy.types.Object.sl_exposure_stops = FloatProperty(
+        name="Stops",
+        description="Per-light exposure offset in stops (energy = base * 2^stops, never compounds)",
+        default=0.0,
+        min=-4.0,
+        max=4.0,
+        soft_min=-2.0,
+        soft_max=2.0,
+        step=10,
+        precision=2,
+        update=_update_light_exposure_stops,
+    )
 
 
 def unregister() -> None:
     _clear_preview_collection()
+    if hasattr(bpy.types.Object, "sl_exposure_stops"):
+        del bpy.types.Object.sl_exposure_stops
     if hasattr(bpy.types.Scene, "studio_light_props"):
         del bpy.types.Scene.studio_light_props
     for cls in reversed(CLASSES):

@@ -1,3 +1,5 @@
+[← Portfolio](../../../README.md) &nbsp;/&nbsp; [Add-ons](../README.md) &nbsp;/&nbsp; **Smart Studio Lighting**
+
 # Smart Studio Lighting
 
 **One-click, scene-aware studio lighting and HDRI setup for Blender.**
@@ -31,8 +33,7 @@ then builds a matching light rig, world environment and color setup.
 - **Scene sensing:** adapts power, size and placement to your subject.
 - **Seven looks:** choose one, or let Auto pick for you.
 - **Live controls:** adjust intensity, warmth and HDRI without rebuilding.
-- **Per-light control:** change power, color and EV offset, toggle or solo each light.
-- **Per-product rigs:** light each selected product separately, with its own exposure.
+- **Per-light control:** change power and color, toggle or solo each light.
 - **Auto camera:** frames your subject from three angles.
 - **Auto exposure:** meters a small test render and sets the exposure.
 - **Look comparison:** renders all seven presets into a contact sheet.
@@ -43,36 +44,17 @@ then builds a matching light rig, world environment and color setup.
 
 | Item | Requirement |
 |---|---|
-| Blender | 3.6 or newer (extension package: 4.2 or newer) |
+| Blender | 3.6 or newer |
 | External Python packages | None for normal use |
 | Built-in HDRIs | The studio HDRIs bundled with Blender |
 
-Integration tests pass on Blender 4.2.0 and 5.0.1. Blender 3.6 is supported by
-design but has not been tested for this release.
-
 ## Installation
-
-| Package | Use it for |
-|---|---|
-| `studio-lighting.zip` | Legacy add-on, Blender 3.6 or newer |
-| `studio-lighting-extension.zip` | Extension, Blender 4.2 or newer |
-
-Install only one of the two.
-
-### Legacy add-on
 
 1. Download `studio-lighting.zip`. Do not unzip it.
 2. In Blender, open **Edit > Preferences > Add-ons**.
 3. Choose **Install from Disk** (called **Install** in older versions).
 4. Select the zip file.
 5. Enable **Smart Studio Lighting**.
-
-### Extension
-
-1. Download `studio-lighting-extension.zip`. Do not unzip it.
-2. In Blender 4.2 or newer, open **Edit > Preferences > Get Extensions**.
-3. Open the drop-down menu at the top right and choose **Install from Disk**.
-4. Select the zip file and check that the add-on is enabled.
 
 The panel appears in the 3D Viewport sidebar under **Studio Light**.
 
@@ -101,9 +83,7 @@ To undo the setup, click **Remove All Studio Lights** or the trash icon.
 | Look | Selects a preset or Auto |
 | Intensity | Scales the power of the rig lights |
 | Warmth | Shifts color cooler or warmer |
-| Contrast | Changes fill against key and rim, live |
-| Keep Light Positions | Keeps moved or rotated lights when rebuilding (shown once a rig exists) |
-| Per-Product Rigs | Builds a separate key and rim setup around each selected product |
+| Contrast | Changes fill against key; applies on the next rebuild |
 | Auto Expose | Meters the scene and sets exposure |
 | Compare | Renders every preset for side-by-side review |
 | Frame Cam | Creates or repositions the auto camera |
@@ -112,21 +92,11 @@ To undo the setup, click **Remove All Studio Lights** or the trash icon.
 ### Sub-panels
 
 - **Compare Looks:** thumbnails with buttons to apply a look.
-- **Rig Lights:** power, color, EV offset, visibility and solo for each light, plus
-  exposure offsets per product.
+- **Rig Lights:** power, color, visibility and solo for each light.
 - **Auto Camera:** angle, lens and framing margin.
 - **HDRI & Backdrop:** environment source, rotation, background and cyclorama.
 - **Saved Presets:** save, load and delete custom rigs.
 - **Settings & Cleanup:** build options, preview quality, re-aim and removal.
-
-## Per-product rigs
-
-1. Select the product objects.
-2. Enable **Per-Product Rigs**, then click **One-Click Studio Light**.
-3. In **Rig Lights**, use **All** to change a product's exposure, or **Key** to
-   change only its key light.
-
-Offsets are in stops and do not compound: each stop doubles or halves the base power.
 
 ## Presets
 
@@ -221,8 +191,7 @@ bpy.ops.studio_light.remove()
 
 ## Development
 
-The source code is in `studio_lighting/`. Run the unit tests without Blender
-(tests that need Blender are skipped):
+Run the unit tests without Blender:
 
 ```bash
 pip install pytest numpy
@@ -233,19 +202,6 @@ Run the integration tests inside Blender:
 
 ```bash
 blender --background --factory-startup --python test/test_blender_bpy.py
-```
-
-To run the whole pytest suite against real Blender, use Python 3.11:
-
-```bash
-pip install bpy==4.2.0 pytest
-python -m pytest test -q
-```
-
-Build both zip packages into `dist/` (needs Python 3.11 or newer):
-
-```bash
-python scripts/package_addon.py
 ```
 
 ## Troubleshooting
@@ -259,13 +215,6 @@ python scripts/package_addon.py
 | Auto Exposure does nothing on setup | Add a scene camera or click Frame Cam |
 | Blender pauses during Compare | Lower Preview Size and Preview Samples |
 | Install fails | Use the add-on zip, not a source code archive |
-| Loading a preset shows a Python error | The JSON file has an invalid value; save the preset again |
-
-### Known issue: linked scene copies
-
-A scene made with **New Scene > Linked Copy** shares the original scene's rig.
-Removing or rebuilding the rig there also changes the original. Use **Full Copy**
-instead.
 
 ## License
 

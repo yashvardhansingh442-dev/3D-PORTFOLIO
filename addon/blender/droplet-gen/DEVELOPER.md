@@ -171,7 +171,7 @@ The `Calculated Count` and the three `diag_*` properties are internal or read-on
 
 ```
 droplet-gen/
-├── main-file/
+├── main file/
 │   └── droplet_generator.py # the add-on (single file)
 ├── test/                    # unit and integration tests
 ├── stubs/                   # lightweight bpy / bmesh / mathutils stand-ins
@@ -179,11 +179,8 @@ droplet-gen/
 ├── flow/                    # footprint corner-case scans
 ├── patches/                 # development diffs
 ├── archive/                 # earlier versions
-├── assests/                 # README images
-├── pytest.ini               # test discovery settings
-├── RELEASE_NOTES_v1.4.8.md
-├── PARAMETERS.md
-├── DEVELOPER.md
+├── PARAMETERS.md            # full settings reference
+├── DEVELOPER.md             # this guide
 └── README.md
 ```
 
@@ -193,7 +190,7 @@ Most of the logic (sampling, collision grid, placement, shapes, animation planni
 
 ```bash
 pip install pytest numpy
-pytest test/
+python -m pytest test -q
 ```
 
 Scripts that check materials or the UI inside a real Blender session need Blender itself.
@@ -206,7 +203,7 @@ Bug reports, ideas and pull requests are welcome.
 
 Open an issue with:
 - Blender version, operating system and render engine
-- Droplet Generator version (1.4.8)
+- Droplet Generator version (1.4.1)
 - Steps to reproduce, the **Seed**, and the settings used (a screenshot of the panel works)
 - The target mesh type and approximate size, if relevant
 - A render or screenshot of the problem
@@ -214,5 +211,5 @@ Open an issue with:
 ### Submitting changes
 
 1. Fork the repo and create a branch.
-2. Keep changes focused and run `pytest test/` before opening a pull request.
+2. Keep changes focused and run `python -m pytest test -q` before opening a pull request.
 3. Describe what changed and how you checked it, including the Blender version if you tested in Blender.

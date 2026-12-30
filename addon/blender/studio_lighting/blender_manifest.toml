@@ -14,3 +14,17 @@ tags = ["Lighting", "Render"]
 
 [permissions]
 files = "Load HDRIs, save/load presets, and write look previews"
+
+[build]
+paths_exclude_pattern = [
+  "__pycache__/",
+  "/.git/",
+  "/.github/",
+  "/.pytest_cache/",
+  "/dist/",
+  "/main-file/",
+  "/scripts/",
+  "/stubs/",
+  "/test/",
+  "*.zip",
+]

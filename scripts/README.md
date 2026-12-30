@@ -1,9 +1,10 @@
-[← Portfolio](../README.md) &nbsp;/&nbsp; [Scripts](../README.md) &nbsp;/&nbsp; **DaVinci Resolve Scripts**
+[← Portfolio](../README.md) &nbsp;/&nbsp; **Scripts**
 
-# DaVinci Resolve Scripts
+# Scripts
 
-Automation for DaVinci Resolve color grading and export (Python scripting API).
+Standalone automation and repository utilities.
 
-| Script | What it does |
-|---|---|
-| _Planned_ | Batch LUT &amp; timeline export helpers |
+| Folder | Description | Docs |
+|---|---|---|
+| [`utils/`](utils/) | Repo utilities (`new_project.py`, `check_links.py`) that run without Blender or Resolve | [README](utils/README.md) |
+| [`resolve/`](resolve/) | Planned DaVinci Resolve Python scripting helpers for LUT &amp; timeline export | [README](resolve/README.md) |

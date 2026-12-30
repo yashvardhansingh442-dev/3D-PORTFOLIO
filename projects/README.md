@@ -4,7 +4,7 @@
 
 <br>
 
-[← Exhibition](../README.md) &nbsp;·&nbsp; [01 · RED](#plate-01--red--still-life-on-ice) &nbsp;·&nbsp; [02 · EXO](#plate-02--exo--rust--salt-orbit) &nbsp;·&nbsp; [03 · DEW](#plate-03--dew--generative-condensation) &nbsp;·&nbsp; [04 · Index](#exhibition-index)
+[← Exhibition](../README.md) &nbsp;·&nbsp; [01 · RED](#plate-01--red--still-life-on-ice) &nbsp;·&nbsp; [02 · EXO](#plate-02--exo--rust--salt-orbit) &nbsp;·&nbsp; [03 · DEW](#plate-03--dew--generative-condensation) &nbsp;·&nbsp; [04 · LIGHT](#plate-04--light--smart-studio-lighting) &nbsp;·&nbsp; [05 · Index](#exhibition-index)
 
 </div>
 
@@ -88,9 +88,17 @@ Eroded iron-oxide strata, salt-ice ridges, a `1.004×` cloud shell, and a Vorono
 
 <a href="droplet-generator/"><img src="../docs/images/plate-03-dew.svg" alt="Plate 03 — Generative Condensation Study"></a>
 
-> **Medium:** `bpy` Generative Instrument (`v1.4.8`) &nbsp;·&nbsp; **Status:** `In Studio` &nbsp;·&nbsp; [**Open Plate 03 Study →**](droplet-generator/)
+> **Medium:** `bpy` Generative Instrument (`v1.4.1`) &nbsp;·&nbsp; **Status:** `In Studio` &nbsp;·&nbsp; [**Open Plate 03 Study →**](droplet-generator/)
 
 Translating physical condensation into a reusable sculptural brush—area-weighted triangle sampling, spatial collision avoidance, micro-mist scatter, and gravity-driven flow trails that wipe cold haze clean.
+
+---
+
+### PLATE 04 / LIGHT — Smart Studio Lighting
+
+> **Medium:** `bpy` Extension (`v1.0.1`) &nbsp;·&nbsp; **Target:** `Blender 3.6+` &nbsp;·&nbsp; **Status:** `Complete` &nbsp;·&nbsp; [**Open Plate 04 Add-on Docs →**](../addon/blender/studio-lighting/README.md)
+
+One-click scene-aware studio lighting and HDRI rig—reads object scale, proportions, camera angle, and area-weighted materials to build calibrated commercial rigs across 7 presets (`Showreel Master`, `Soft Product`, `Dramatic Hero`, `Glass & Liquid`, `High-Key Clean`, `Dark Luxe`, `Split Cinema`), with auto camera framing, auto exposure metering, look-comparison contact sheets, and clean scene restoration.
 
 ---
 
@@ -101,6 +109,7 @@ Translating physical condensation into a reusable sculptural brush—area-weight
 | `01` | [**redbull-drink**](redbull-drink/) | Still life · Refractive ice, condensation, split key | `3840 × 2160` | Exhibited |
 | `02` | [**exo-planet**](exo-planet/) | Procedural world · Orbital strata, cloud shell, rim light | `2160 × 3840` | Exhibited |
 | `03` | [**droplet-generator**](droplet-generator/) | Generative medium · Collision-aware water &amp; frost haze | `bpy` Add-on | In Studio |
+| `04` | [**smart-studio-lighting**](../addon/blender/studio-lighting/) | Lighting rig · Scene-aware HDRI, exposure &amp; framing | `Blender 3.6+` | Complete |
 
 <details>
 <summary>Start a New Plate</summary>
