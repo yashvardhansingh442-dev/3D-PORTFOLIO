@@ -1,0 +1,366 @@
+"""Reusable Geometry Nodes & Procedural Material builders (Blender 4.0 - 5.2+)."""
+
+import bpy
+from mathutils import Vector
+
+FX_PREFIX = "SM_FX_"
+FX_MOD_PREFIX = "SM_FX_"
+FX_TAG = "_sm_fx_id"
+FX_OWNER_TAG = "_sm_fx_owner"
+GEAR_TAG = "_sm_gear"
+HIDDEN_TAG = "_sm_hidden_by_gear"
+SLIDE_TAG = "_sm_slideshow"
+FX_MOD_TAG = "_sm_fx_mod_name"
+
+
+# ---------------------------------------------------------------------------
+# Node Group & Socket Helpers
+# ---------------------------------------------------------------------------
+
+def new_gn_group(name):
+    """Create a fresh GeometryNodeTree with Group Input & Output nodes."""
+    ng = bpy.data.node_groups.new(name=name, type="GeometryNodeTree")
+    g_in = ng.nodes.new("NodeGroupInput")
+    g_in.location = (-800, 0)
+    g_out = ng.nodes.new("NodeGroupOutput")
+    g_out.location = (800, 0)
+    return ng, g_in, g_out
+
+
+def add_socket(ng, name, in_out="INPUT", socket_type="NodeSocketFloat", default=None, min_val=None, max_val=None, subtype=None):
+    """Add an interface socket cleanly (Blender 4.0 - 5.2+ API)."""
+    sock = ng.interface.new_socket(name=name, in_out=in_out, socket_type=socket_type)
+    if default is not None and hasattr(sock, "default_value"):
+        try:
+            sock.default_value = default
+        except Exception:
+            pass
+    if min_val is not None and hasattr(sock, "min_value"):
+        sock.min_value = min_val
+    if max_val is not None and hasattr(sock, "max_value"):
+        sock.max_value = max_val
+    if subtype is not None and hasattr(sock, "subtype"):
+        try:
+            sock.subtype = subtype
+        except Exception:
+            pass
+    return sock
+
+
+def add_node(ng, node_type, loc=(0, 0), label=None, **props):
+    """Create a Geometry Node, set optional node properties, and place it."""
+    node = ng.nodes.new(node_type)
+    node.location = loc
+    if label:
+        node.label = label
+    for k, v in props.items():
+        if hasattr(node, k):
+            setattr(node, k, v)
+    return node
+
+
+def _find_socket(sockets, key, preferred_type=None):
+    """Find a socket by integer index, or by name (optionally matching type)."""
+    if isinstance(key, int):
+        return sockets[key]
+    if preferred_type is not None:
+        for s in sockets:
+            if s.name == key and s.type == preferred_type:
+                return s
+    for s in sockets:
+        if s.name == key:
+            return s
+    raise KeyError(f"Socket '{key}' (type={preferred_type}) not found in {[s.name for s in sockets]}")
+
+
+def link(ng, from_node, from_sock, to_node, to_sock, from_type=None, to_type=None):
+    """Type-safe link between two node sockets."""
+    out_s = _find_socket(from_node.outputs, from_sock, from_type)
+    in_s = _find_socket(to_node.inputs, to_sock, to_type)
+    ng.links.new(out_s, in_s)
+
+
+def set_input(node, sock_key, value, sock_type=None):
+    """Set a node input default value safely by name or index."""
+    s = _find_socket(node.inputs, sock_key, sock_type)
+    s.default_value = value
+
+
+def attach_gn_modifier(obj, mod_name, node_group, fx_id):
+    """Attach (or replace) a named SnapMotion Geometry Nodes modifier on obj."""
+    existing = obj.modifiers.get(mod_name)
+    if existing is not None:
+        obj.modifiers.remove(existing)
+    mod = obj.modifiers.new(name=mod_name, type="NODES")
+    mod.node_group = node_group
+    obj[FX_TAG] = fx_id
+    return mod
+
+
+def get_mod_input_identifier(mod, socket_name):
+    """Find the modifier property key (e.g., 'Socket_2') matching an interface socket name."""
+    if not mod or not mod.node_group:
+        return None
+    for item in mod.node_group.interface.items_tree:
+        if getattr(item, "item_type", None) == "SOCKET" and item.in_out == "INPUT" and item.name == socket_name:
+            return item.identifier
+    return None
+
+
+def get_mod_input_socket_obj(mod, ident):
+    """Return the Blender 5.x+ typed input wrapper object for a GN modifier socket, or None."""
+    props = getattr(mod, "properties", None)
+    if props is not None and hasattr(props, "inputs"):
+        sock_obj = getattr(props.inputs, ident, None)
+        if sock_obj is not None and hasattr(sock_obj, "value"):
+            return sock_obj
+    return None
+
+
+def set_mod_input(mod, socket_name, value):
+    """Set a Geometry Nodes modifier input by human-readable socket name (4.0 - 5.2+)."""
+    ident = get_mod_input_identifier(mod, socket_name)
+    if ident is None:
+        return None
+    sock_obj = get_mod_input_socket_obj(mod, ident)
+    if sock_obj is not None:
+        sock_obj.value = value
+        return ident
+    # Legacy Blender 4.x fallback
+    if hasattr(mod, "keys") and ident in mod:
+        mod[ident] = value
+        return ident
+    return None
+
+
+def keyframe_mod_input(mod, obj, socket_name, value, frame):
+    """Set and keyframe a Geometry Nodes modifier input (4.0 - 5.2+)."""
+    ident = get_mod_input_identifier(mod, socket_name)
+    if ident is None:
+        return None
+    sock_obj = get_mod_input_socket_obj(mod, ident)
+    if sock_obj is not None:
+        sock_obj.value = value
+        sock_obj.keyframe_insert(data_path="value", frame=frame)
+        return ident
+    if hasattr(mod, "keys") and ident in mod:
+        mod[ident] = value
+        mod.keyframe_insert(data_path=f'["{ident}"]', frame=frame)
+        return ident
+    return None
+
+
+def get_fx_modifier_inputs(obj):
+    """Return list of (mod, [(name, identifier, socket_type, sock_obj), ...]) for live UI sliders."""
+    results = []
+    if not obj:
+        return results
+    for mod in getattr(obj, "modifiers", ()):
+        if mod.type == "NODES" and mod.name.startswith(FX_MOD_PREFIX) and mod.node_group:
+            items = []
+            for item in mod.node_group.interface.items_tree:
+                if (
+                    getattr(item, "item_type", None) == "SOCKET"
+                    and item.in_out == "INPUT"
+                    and item.socket_type in {
+                        "NodeSocketFloat",
+                        "NodeSocketInt",
+                        "NodeSocketBool",
+                    }
+                ):
+                    sock_obj = get_mod_input_socket_obj(mod, item.identifier)
+                    if sock_obj is not None:
+                        items.append((item.name, item.identifier, item.socket_type, sock_obj))
+                    else:
+                        try:
+                            if item.identifier in mod:
+                                items.append((item.name, item.identifier, item.socket_type, None))
+                        except TypeError:
+                            pass
+            if items:
+                results.append((mod, items))
+    return results
+
+
+def find_related_fx_objects(obj):
+    """Find SnapMotion FX objects owned by or tagged with obj."""
+    related = []
+    if not obj:
+        return related
+    for candidate in bpy.data.objects:
+        if candidate.get(FX_OWNER_TAG) == obj.name:
+            related.append(candidate)
+    return related
+
+
+def ensure_collection(context, name="SnapMotion_FX"):
+    """Get or create a tidy collection for generated FX helper objects."""
+    col = bpy.data.collections.get(name)
+    if col is None:
+        col = bpy.data.collections.new(name)
+        context.scene.collection.children.link(col)
+    return col
+
+
+def link_to_collection(obj, col):
+    for c in list(obj.users_collection):
+        c.objects.unlink(obj)
+    col.objects.link(obj)
+
+
+def remove_gear(gear_name):
+    """Delete one Gear Platform and its copies, unhide the originals and return their roots."""
+    for o in [o for o in bpy.data.objects if o.get(GEAR_TAG) == gear_name]:
+        bpy.data.objects.remove(o, do_unlink=True)
+    hidden = [o for o in bpy.data.objects if HIDDEN_TAG in o and o[HIDDEN_TAG][0] == gear_name]
+    for o in hidden:
+        o.hide_viewport = bool(int(o[HIDDEN_TAG][2]))
+        o.hide_render = bool(int(o[HIDDEN_TAG][3]))
+    roots = sorted((o for o in hidden if o.parent not in hidden), key=lambda o: int(o[HIDDEN_TAG][1]))
+    for o in hidden:
+        del o[HIDDEN_TAG]
+    return roots
+
+
+def remove_slideshow(rail_name, context):
+    """Delete one slideshow rail, put its products back and return them in their original order."""
+    from . import anim_utils as au
+    members = sorted((o for o in bpy.data.objects if SLIDE_TAG in o and o[SLIDE_TAG][0] == rail_name),
+                     key=lambda o: int(o[SLIDE_TAG][1]))
+    products = []
+    for o in members:
+        index = int(o[SLIDE_TAG][1])
+        del o[SLIDE_TAG]
+        if index < 0:
+            bpy.data.objects.remove(o, do_unlink=True)
+        else:
+            au.clear_all_sm_motion(o, context)
+            products.append(o)
+    context.view_layer.update()
+    return products
+
+
+def clear_fx_on_object(obj):
+    """Remove SnapMotion FX modifiers and generated helper objects linked to obj."""
+    if GEAR_TAG in obj:
+        remove_gear(obj[GEAR_TAG])
+        return 1
+    if SLIDE_TAG in obj:
+        remove_slideshow(obj[SLIDE_TAG][0], bpy.context)
+        return 1
+    is_helper = obj.name.startswith(FX_PREFIX) and FX_TAG in obj
+    removed = 0
+    for mod in list(getattr(obj, "modifiers", ())):
+        if mod.name.startswith(FX_MOD_PREFIX):
+            obj.modifiers.remove(mod)
+            removed += 1
+    if FX_TAG in obj:
+        del obj[FX_TAG]
+    # Remove any helper objects owned by this object
+    for helper in list(find_related_fx_objects(obj)):
+        bpy.data.objects.remove(helper, do_unlink=True)
+        removed += 1
+    # If user directly selected a generated SM_FX_ object, remove it too
+    if is_helper:
+        bpy.data.objects.remove(obj, do_unlink=True)
+        removed += 1
+    return removed
+
+
+# ---------------------------------------------------------------------------
+# Clean Studio Procedural Materials (zero external textures!)
+# ---------------------------------------------------------------------------
+
+def _get_or_create_mat(name):
+    mat = bpy.data.materials.get(name)
+    if mat is not None:
+        return mat
+    mat = bpy.data.materials.new(name=name)
+    mat.use_nodes = True
+    return mat
+
+
+def _get_bsdf(mat):
+    nt = mat.node_tree
+    bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+    if bsdf is None:
+        nt.nodes.clear()
+        out = nt.nodes.new("ShaderNodeOutputMaterial")
+        bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+        nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+    return bsdf
+
+
+def _set_bsdf(bsdf, name, value):
+    if name in bsdf.inputs:
+        bsdf.inputs[name].default_value = value
+
+
+def get_pearl_material():
+    mat = _get_or_create_mat("SM_Mat_Pearl")
+    bsdf = _get_bsdf(mat)
+    _set_bsdf(bsdf, "Base Color", (0.94, 0.90, 0.82, 1.0))
+    _set_bsdf(bsdf, "Roughness", 0.22)
+    _set_bsdf(bsdf, "Coat Weight", 0.6)
+    _set_bsdf(bsdf, "Coat Roughness", 0.08)
+    _set_bsdf(bsdf, "Subsurface Weight", 0.15)
+    return mat
+
+
+def get_ice_material():
+    mat = _get_or_create_mat("SM_Mat_Ice")
+    bsdf = _get_bsdf(mat)
+    _set_bsdf(bsdf, "Base Color", (0.86, 0.94, 0.99, 1.0))
+    _set_bsdf(bsdf, "Roughness", 0.18)
+    _set_bsdf(bsdf, "IOR", 1.31)
+    _set_bsdf(bsdf, "Transmission Weight", 0.85)
+    _set_bsdf(bsdf, "Coat Weight", 0.8)
+    _set_bsdf(bsdf, "Coat Roughness", 0.05)
+    _set_bsdf(bsdf, "Alpha", 0.78)
+    return mat
+
+
+def get_tornado_material():
+    mat = _get_or_create_mat("SM_Mat_Tornado")
+    bsdf = _get_bsdf(mat)
+    _set_bsdf(bsdf, "Base Color", (0.95, 0.95, 0.93, 1.0))
+    _set_bsdf(bsdf, "Roughness", 0.42)
+    _set_bsdf(bsdf, "Subsurface Weight", 0.35)
+    _set_bsdf(bsdf, "Coat Weight", 0.25)
+    return mat
+
+
+def get_gear_material():
+    mat = _get_or_create_mat("SM_Mat_GearStudio")
+    bsdf = _get_bsdf(mat)
+    _set_bsdf(bsdf, "Base Color", (0.68, 0.68, 0.70, 1.0))
+    _set_bsdf(bsdf, "Roughness", 0.48)
+    _set_bsdf(bsdf, "Metallic", 0.05)
+    return mat
+
+
+def get_ripple_material():
+    mat = _get_or_create_mat("SM_Mat_RippleClay")
+    bsdf = _get_bsdf(mat)
+    _set_bsdf(bsdf, "Base Color", (0.85, 0.83, 0.76, 1.0))
+    _set_bsdf(bsdf, "Roughness", 0.55)
+    return mat
+
+
+def get_rail_material():
+    mat = _get_or_create_mat("SM_Mat_SlideRail")
+    bsdf = _get_bsdf(mat)
+    _set_bsdf(bsdf, "Base Color", (0.04, 0.04, 0.045, 1.0))
+    _set_bsdf(bsdf, "Roughness", 0.32)
+    _set_bsdf(bsdf, "Metallic", 0.65)
+    return mat
+
+
+def get_sparkle_material():
+    mat = _get_or_create_mat("SM_Mat_Sparkle")
+    bsdf = _get_bsdf(mat)
+    _set_bsdf(bsdf, "Base Color", (1.0, 0.92, 0.72, 1.0))
+    _set_bsdf(bsdf, "Emission Color", (1.0, 0.9, 0.65, 1.0))
+    _set_bsdf(bsdf, "Emission Strength", 8.0)
+    _set_bsdf(bsdf, "Roughness", 0.1)
+    return mat
