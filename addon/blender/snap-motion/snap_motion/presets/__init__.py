@@ -25,7 +25,8 @@ for cat_id, _, _, plist in CATEGORIES:
 # Audited control usage per preset: only controls that actually affect the preset.
 # Allowed keys: "duration", "intensity", "direction", "easing"
 PRESET_CONTROLS = {
-    # Magic FX (15)
+    # Magic FX (16)
+    "soft_balls": ("intensity",),
     "bubbles_on_path": ("intensity",),
     "slideshow_b": ("duration", "intensity"),
     "good_shapekeys": ("duration", "intensity"),

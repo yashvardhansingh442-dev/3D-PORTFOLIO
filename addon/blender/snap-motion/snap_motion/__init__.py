@@ -1,7 +1,7 @@
 bl_info = {
     "name": "SnapMotion",
     "author": "SnapMotion",
-    "version": (2, 1, 4),
+    "version": (2, 2, 1),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar (N) > SnapMotion",
     "description": "One-click Magic FX (Geometry Nodes) & pure animation library with clean UI",

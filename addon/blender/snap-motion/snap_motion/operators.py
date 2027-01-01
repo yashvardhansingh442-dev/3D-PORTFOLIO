@@ -62,7 +62,7 @@ class SNAPMOTION_OT_apply_preset(bpy.types.Operator):
             props.last_preset_name = preset["name"]
             props.last_preset_id = self.preset_id
             # Select the primary generated FX object so Live Controls appear immediately!
-            if self.preset_id in {"bubbles_on_path", "projector", "ice_off", "the_tornado", "ripples", "gear_platform", "easy_grid", "wave_landscape", "trail_gen"}:
+            if self.preset_id in {"soft_balls", "bubbles_on_path", "projector", "ice_off", "the_tornado", "ripples", "gear_platform", "easy_grid", "wave_landscape", "trail_gen"}:
                 bpy.ops.object.select_all(action="DESELECT")
                 for c in created:
                     if c.name in bpy.data.objects:

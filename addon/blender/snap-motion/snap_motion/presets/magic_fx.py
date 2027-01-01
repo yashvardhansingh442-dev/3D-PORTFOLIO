@@ -1769,10 +1769,438 @@ def _run_trail_gen(context, selected, props):
 
 
 # ---------------------------------------------------------------------------
+# 16. Soft Balls — Live Simulation Zone magnetic cluster with real collision
+# ---------------------------------------------------------------------------
+
+def _build_soft_balls_gn(hero_obj=None, name="SM_GN_SoftBalls"):
+    ng, g_in, g_out = gu.new_gn_group(name)
+    gu.add_socket(ng, "Geometry", "INPUT", "NodeSocketGeometry")
+    gu.add_socket(ng, "Count", "INPUT", "NodeSocketInt", default=20, min_val=4, max_val=80)
+    gu.add_socket(ng, "Ball Size", "INPUT", "NodeSocketFloat", default=0.38, min_val=0.04, max_val=2.0)
+    gu.add_socket(ng, "Size Variance", "INPUT", "NodeSocketFloat", default=0.88, min_val=0.0, max_val=1.0)
+    gu.add_socket(ng, "Start Spread", "INPUT", "NodeSocketFloat", default=2.6, min_val=0.5, max_val=12.0)
+    gu.add_socket(ng, "Attract Force", "INPUT", "NodeSocketFloat", default=7.5, min_val=0.0, max_val=30.0)
+    gu.add_socket(ng, "Softness", "INPUT", "NodeSocketFloat", default=0.45, min_val=0.0, max_val=1.0)
+    gu.add_socket(ng, "Damping", "INPUT", "NodeSocketFloat", default=0.88, min_val=0.5, max_val=0.99)
+    gu.add_socket(ng, "Stagger", "INPUT", "NodeSocketFloat", default=1.4, min_val=0.0, max_val=5.0)
+    gu.add_socket(ng, "Speed", "INPUT", "NodeSocketFloat", default=1.0, min_val=0.1, max_val=3.0)
+    gu.add_socket(ng, "Seed", "INPUT", "NodeSocketInt", default=7, min_val=0, max_val=9999)
+    gu.add_socket(ng, "Geometry", "OUTPUT", "NodeSocketGeometry")
+
+    # ---- Initial Point Cloud (before Simulation Zone) ----
+    pts = gu.add_node(ng, "GeometryNodePoints", (-1900, 260))
+    gu.link(ng, g_in, "Count", pts, "Count")
+
+    idx = gu.add_node(ng, "GeometryNodeInputIndex", (-2120, 40))
+
+    # Balanced Fibonacci sphere directions for initial spread
+    cnt_safe = gu.add_node(ng, "ShaderNodeMath", (-1900, 120), operation="MAXIMUM")
+    gu.link(ng, g_in, "Count", cnt_safe, 0)
+    gu.set_input(cnt_safe, 1, 1.0)
+    idx_half = gu.add_node(ng, "ShaderNodeMath", (-1900, 20), operation="ADD")
+    gu.link(ng, idx, "Index", idx_half, 0)
+    gu.set_input(idx_half, 1, 0.5)
+    t_norm = gu.add_node(ng, "ShaderNodeMath", (-1720, 60), operation="DIVIDE")
+    gu.link(ng, idx_half, "Value", t_norm, 0)
+    gu.link(ng, cnt_safe, "Value", t_norm, 1)
+
+    two_t = gu.add_node(ng, "ShaderNodeMath", (-1560, 120), operation="MULTIPLY")
+    gu.link(ng, t_norm, "Value", two_t, 0)
+    gu.set_input(two_t, 1, 2.0)
+    z_unit = gu.add_node(ng, "ShaderNodeMath", (-1400, 120), operation="SUBTRACT")
+    gu.set_input(z_unit, 0, 1.0)
+    gu.link(ng, two_t, "Value", z_unit, 1)
+    z_raw = gu.add_node(ng, "ShaderNodeMath", (-1240, 120), operation="MULTIPLY")
+    gu.link(ng, z_unit, "Value", z_raw, 0)
+    gu.set_input(z_raw, 1, 0.90)
+
+    z_sq = gu.add_node(ng, "ShaderNodeMath", (-1240, 0), operation="MULTIPLY")
+    gu.link(ng, z_raw, "Value", z_sq, 0)
+    gu.link(ng, z_raw, "Value", z_sq, 1)
+    one_mz = gu.add_node(ng, "ShaderNodeMath", (-1080, 0), operation="SUBTRACT")
+    gu.set_input(one_mz, 0, 1.0)
+    gu.link(ng, z_sq, "Value", one_mz, 1)
+    r_clamped = gu.add_node(ng, "ShaderNodeMath", (-920, 0), operation="MAXIMUM")
+    gu.link(ng, one_mz, "Value", r_clamped, 0)
+    gu.set_input(r_clamped, 1, 0.04)
+    r_xy = gu.add_node(ng, "ShaderNodeMath", (-760, 0), operation="SQRT")
+    gu.link(ng, r_clamped, "Value", r_xy, 0)
+
+    gold_ang = gu.add_node(ng, "ShaderNodeMath", (-1560, -100), operation="MULTIPLY")
+    gu.link(ng, idx, "Index", gold_ang, 0)
+    gu.set_input(gold_ang, 1, 2.3999632)
+    seed_ang = gu.add_node(ng, "ShaderNodeMath", (-1560, -200), operation="MULTIPLY")
+    gu.link(ng, g_in, "Seed", seed_ang, 0)
+    gu.set_input(seed_ang, 1, 1.6180339)
+    theta = gu.add_node(ng, "ShaderNodeMath", (-1380, -140), operation="ADD")
+    gu.link(ng, gold_ang, "Value", theta, 0)
+    gu.link(ng, seed_ang, "Value", theta, 1)
+
+    cos_th = gu.add_node(ng, "ShaderNodeMath", (-1200, -120), operation="COSINE")
+    sin_th = gu.add_node(ng, "ShaderNodeMath", (-1200, -240), operation="SINE")
+    gu.link(ng, theta, "Value", cos_th, 0)
+    gu.link(ng, theta, "Value", sin_th, 0)
+
+    dx = gu.add_node(ng, "ShaderNodeMath", (-1020, -100), operation="MULTIPLY")
+    gu.link(ng, cos_th, "Value", dx, 0)
+    gu.link(ng, r_xy, "Value", dx, 1)
+    dy = gu.add_node(ng, "ShaderNodeMath", (-1020, -220), operation="MULTIPLY")
+    gu.link(ng, sin_th, "Value", dy, 0)
+    gu.link(ng, r_xy, "Value", dy, 1)
+    comb_dir = gu.add_node(ng, "ShaderNodeCombineXYZ", (-840, -140))
+    gu.link(ng, dx, "Value", comb_dir, "X")
+    gu.link(ng, dy, "Value", comb_dir, "Y")
+    gu.link(ng, z_raw, "Value", comb_dir, "Z")
+
+    # Random initial distance shell (so balls start organically staggered in space)
+    seed_d = gu.add_node(ng, "ShaderNodeMath", (-1560, -340), operation="ADD")
+    gu.link(ng, g_in, "Seed", seed_d, 0)
+    gu.set_input(seed_d, 1, 13.0)
+    rand_d = gu.add_node(ng, "FunctionNodeRandomValue", (-1380, -340), data_type="FLOAT")
+    gu.set_input(rand_d, "Min", 0.58, "VALUE")
+    gu.set_input(rand_d, "Max", 1.18, "VALUE")
+    gu.link(ng, seed_d, "Value", rand_d, "Seed")
+
+    init_r = gu.add_node(ng, "ShaderNodeMath", (-1120, -340), operation="MULTIPLY")
+    gu.link(ng, rand_d, "Value", init_r, 0, from_type="VALUE")
+    gu.link(ng, g_in, "Start Spread", init_r, 1)
+
+    init_pos = gu.add_node(ng, "ShaderNodeVectorMath", (-660, -140), operation="SCALE")
+    gu.link(ng, comb_dir, "Vector", init_pos, "Vector")
+    gu.link(ng, init_r, "Value", init_pos, "Scale")
+
+    # Subtle wide studio framing: slightly wider in X, flatter in Y
+    init_frame = gu.add_node(ng, "ShaderNodeVectorMath", (-500, -140), operation="MULTIPLY")
+    gu.link(ng, init_pos, "Vector", init_frame, 0)
+    gu.set_input(init_frame, 1, (1.28, 0.72, 1.08))
+
+    # Dramatic editorial size contrast (tiny marbles + plush hero pillows!)
+    seed_r = gu.add_node(ng, "ShaderNodeMath", (-1560, -540), operation="ADD")
+    gu.link(ng, g_in, "Seed", seed_r, 0)
+    gu.set_input(seed_r, 1, 41.0)
+    rand_r = gu.add_node(ng, "FunctionNodeRandomValue", (-1380, -540), data_type="FLOAT")
+    gu.set_input(rand_r, "Min", 0.0, "VALUE")
+    gu.set_input(rand_r, "Max", 1.0, "VALUE")
+    gu.link(ng, seed_r, "Value", rand_r, "Seed")
+
+    r_pow = gu.add_node(ng, "ShaderNodeMath", (-1180, -540), operation="POWER")
+    gu.link(ng, rand_r, "Value", r_pow, 0, from_type="VALUE")
+    gu.set_input(r_pow, 1, 1.75)
+
+    r_contrast = gu.add_node(ng, "ShaderNodeMapRange", (-980, -540))
+    gu.set_input(r_contrast, "From Min", 0.0, "VALUE")
+    gu.set_input(r_contrast, "From Max", 1.0, "VALUE")
+    gu.set_input(r_contrast, "To Min", 0.28, "VALUE")
+    gu.set_input(r_contrast, "To Max", 1.65, "VALUE")
+    gu.link(ng, r_pow, "Value", r_contrast, "Value")
+
+    r_blend = gu.add_node(ng, "ShaderNodeMix", (-760, -540), data_type="FLOAT")
+    gu.link(ng, g_in, "Size Variance", r_blend, "Factor", to_type="VALUE")
+    gu.set_input(r_blend, "A", 1.0, "VALUE")
+    gu.link(ng, r_contrast, "Result", r_blend, "B", to_type="VALUE")
+
+    ball_rad = gu.add_node(ng, "ShaderNodeMath", (-540, -540), operation="MULTIPLY")
+    gu.link(ng, r_blend, "Result", ball_rad, 0, from_type="VALUE")
+    gu.link(ng, g_in, "Ball Size", ball_rad, 1)
+
+    # Staggered arrival delay: BIG balls rush in first, TINY marbles trail in & nestle!
+    inv_size = gu.add_node(ng, "ShaderNodeMath", (-980, -700), operation="SUBTRACT")
+    gu.set_input(inv_size, 0, 1.0)
+    gu.link(ng, r_pow, "Value", inv_size, 1)
+    delay_val = gu.add_node(ng, "ShaderNodeMath", (-760, -700), operation="MULTIPLY")
+    gu.link(ng, inv_size, "Value", delay_val, 0)
+    gu.link(ng, g_in, "Stagger", delay_val, 1)
+
+    # Store attributes on initial point cloud
+    set_init = gu.add_node(ng, "GeometryNodeSetPosition", (-320, 220))
+    gu.link(ng, pts, "Points", set_init, "Geometry")
+    gu.link(ng, init_frame, "Vector", set_init, "Position")
+
+    st_rad = gu.add_node(ng, "GeometryNodeStoreNamedAttribute", (-140, 220), data_type="FLOAT", domain="POINT")
+    gu.link(ng, set_init, "Geometry", st_rad, "Geometry")
+    gu.set_input(st_rad, "Name", "sm_rad")
+    gu.link(ng, ball_rad, "Value", st_rad, "Value")
+
+    st_delay = gu.add_node(ng, "GeometryNodeStoreNamedAttribute", (40, 220), data_type="FLOAT", domain="POINT")
+    gu.link(ng, st_rad, "Geometry", st_delay, "Geometry")
+    gu.set_input(st_delay, "Name", "sm_delay")
+    gu.link(ng, delay_val, "Value", st_delay, "Value")
+
+    st_vel0 = gu.add_node(ng, "GeometryNodeStoreNamedAttribute", (220, 220), data_type="FLOAT_VECTOR", domain="POINT")
+    gu.link(ng, st_delay, "Geometry", st_vel0, "Geometry")
+    gu.set_input(st_vel0, "Name", "sm_vel")
+    gu.set_input(st_vel0, "Value", (0.0, 0.0, 0.0))
+
+    # ---- Simulation Zone: live magnetic pull + hero collision + ball-to-ball collision ----
+    sim_in = gu.add_node(ng, "GeometryNodeSimulationInput", (440, 220))
+    sim_out = gu.add_node(ng, "GeometryNodeSimulationOutput", (2440, 220))
+    sim_in.pair_with_output(sim_out)
+    gu.link(ng, st_vel0, "Geometry", sim_in, "Geometry")
+
+    # Safe dt = clamp(Delta Time, 0, 0.05) * Speed
+    dt_clamp = gu.add_node(ng, "ShaderNodeMath", (620, 420), operation="MINIMUM")
+    gu.link(ng, sim_in, "Delta Time", dt_clamp, 0)
+    gu.set_input(dt_clamp, 1, 0.05)
+    dt = gu.add_node(ng, "ShaderNodeMath", (780, 420), operation="MULTIPLY")
+    gu.link(ng, dt_clamp, "Value", dt, 0)
+    gu.link(ng, g_in, "Speed", dt, 1)
+
+    # Read current position, velocity, radius, delay
+    pos = gu.add_node(ng, "GeometryNodeInputPosition", (620, 80))
+    rd_vel = gu.add_node(ng, "GeometryNodeInputNamedAttribute", (620, -40), data_type="FLOAT_VECTOR")
+    gu.set_input(rd_vel, "Name", "sm_vel")
+    rd_rad = gu.add_node(ng, "GeometryNodeInputNamedAttribute", (620, -180), data_type="FLOAT")
+    gu.set_input(rd_rad, "Name", "sm_rad")
+    rd_delay = gu.add_node(ng, "GeometryNodeInputNamedAttribute", (620, -320), data_type="FLOAT")
+    gu.set_input(rd_delay, "Name", "sm_delay")
+
+    # Check if this ball's stagger delay has elapsed
+    scene_t = gu.add_node(ng, "GeometryNodeInputSceneTime", (620, -460))
+    t_scaled = gu.add_node(ng, "ShaderNodeMath", (780, -460), operation="MULTIPLY")
+    gu.link(ng, scene_t, "Seconds", t_scaled, 0)
+    gu.link(ng, g_in, "Speed", t_scaled, 1)
+    active_cmp = gu.add_node(ng, "FunctionNodeCompare", (940, -380), data_type="FLOAT", operation="GREATER_EQUAL")
+    gu.link(ng, t_scaled, "Value", active_cmp, "A")
+    gu.link(ng, rd_delay, "Attribute", active_cmp, "B")
+
+    # Magnetic pull toward hero origin: force = normalize(-pos) * Attract Force (when active)
+    neg_pos = gu.add_node(ng, "ShaderNodeVectorMath", (820, 80), operation="SCALE")
+    gu.link(ng, pos, "Position", neg_pos, "Vector")
+    gu.set_input(neg_pos, "Scale", -1.0)
+    pull_dir = gu.add_node(ng, "ShaderNodeVectorMath", (980, 80), operation="NORMALIZE")
+    gu.link(ng, neg_pos, "Vector", pull_dir, 0)
+
+    pull_f_sw = gu.add_node(ng, "GeometryNodeSwitch", (1100, -280), input_type="FLOAT")
+    gu.link(ng, active_cmp, "Result", pull_f_sw, "Switch")
+    gu.set_input(pull_f_sw, "False", 0.0)
+    gu.link(ng, g_in, "Attract Force", pull_f_sw, "True")
+
+    pull_acc = gu.add_node(ng, "ShaderNodeVectorMath", (1180, 80), operation="SCALE")
+    gu.link(ng, pull_dir, "Vector", pull_acc, "Vector")
+    gu.link(ng, pull_f_sw, "Output", pull_acc, "Scale")
+
+    dv = gu.add_node(ng, "ShaderNodeVectorMath", (1340, 80), operation="SCALE")
+    gu.link(ng, pull_acc, "Vector", dv, "Vector")
+    gu.link(ng, dt, "Value", dv, "Scale")
+
+    vel_pulled = gu.add_node(ng, "ShaderNodeVectorMath", (1500, 20), operation="ADD")
+    gu.link(ng, rd_vel, "Attribute", vel_pulled, 0)
+    gu.link(ng, dv, "Vector", vel_pulled, 1)
+
+    # Smooth air damping (prevents wild orbiting, gives soft plush settle)
+    vel_damped = gu.add_node(ng, "ShaderNodeVectorMath", (1660, 20), operation="SCALE")
+    gu.link(ng, vel_pulled, "Vector", vel_damped, "Vector")
+    gu.link(ng, g_in, "Damping", vel_damped, "Scale")
+
+    # Predict next position
+    step_p = gu.add_node(ng, "ShaderNodeVectorMath", (1660, 160), operation="SCALE")
+    gu.link(ng, vel_damped, "Vector", step_p, "Vector")
+    gu.link(ng, dt, "Value", step_p, "Scale")
+    pos_pred = gu.add_node(ng, "ShaderNodeVectorMath", (1820, 160), operation="ADD")
+    gu.link(ng, pos, "Position", pos_pred, 0)
+    gu.link(ng, step_p, "Vector", pos_pred, 1)
+
+    # Softness -> gentle cozy overlap factor (0 -> 0.0, 1 -> 0.12)
+    ov_mul = gu.add_node(ng, "ShaderNodeMath", (1020, -560), operation="MULTIPLY")
+    gu.link(ng, g_in, "Softness", ov_mul, 0)
+    gu.set_input(ov_mul, 1, 0.12)
+    one_m_ov = gu.add_node(ng, "ShaderNodeMath", (1180, -560), operation="SUBTRACT")
+    gu.set_input(one_m_ov, 0, 1.0)
+    gu.link(ng, ov_mul, "Value", one_m_ov, 1)
+
+    # ---- Collision 1: Ball-to-Ball repulsion via Index of Nearest ----
+    nearest = gu.add_node(ng, "GeometryNodeIndexOfNearest", (1200, -760))
+    gu.link(ng, pos_pred, "Vector", nearest, "Position")
+
+    samp_p = gu.add_node(ng, "GeometryNodeSampleIndex", (1400, -740), data_type="FLOAT_VECTOR", domain="POINT")
+    gu.link(ng, sim_in, "Geometry", samp_p, "Geometry")
+    gu.link(ng, pos, "Position", samp_p, "Value")
+    gu.link(ng, nearest, "Index", samp_p, "Index")
+
+    samp_r = gu.add_node(ng, "GeometryNodeSampleIndex", (1400, -900), data_type="FLOAT", domain="POINT")
+    gu.link(ng, sim_in, "Geometry", samp_r, "Geometry")
+    gu.link(ng, rd_rad, "Attribute", samp_r, "Value")
+    gu.link(ng, nearest, "Index", samp_r, "Index")
+
+    # sep = pos_pred - other_pos
+    sep_v = gu.add_node(ng, "ShaderNodeVectorMath", (1600, -740), operation="SUBTRACT")
+    gu.link(ng, pos_pred, "Vector", sep_v, 0)
+    gu.link(ng, samp_p, "Value", sep_v, 1)
+    sep_len = gu.add_node(ng, "ShaderNodeVectorMath", (1760, -740), operation="LENGTH")
+    gu.link(ng, sep_v, "Vector", sep_len, 0)
+    sep_dir = gu.add_node(ng, "ShaderNodeVectorMath", (1760, -860), operation="NORMALIZE")
+    gu.link(ng, sep_v, "Vector", sep_dir, 0)
+
+    r_sum = gu.add_node(ng, "ShaderNodeMath", (1600, -920), operation="ADD")
+    gu.link(ng, rd_rad, "Attribute", r_sum, 0)
+    gu.link(ng, samp_r, "Value", r_sum, 1)
+    min_b_dist = gu.add_node(ng, "ShaderNodeMath", (1760, -980), operation="MULTIPLY")
+    gu.link(ng, r_sum, "Value", min_b_dist, 0)
+    gu.link(ng, one_m_ov, "Value", min_b_dist, 1)
+
+    b_pen = gu.add_node(ng, "ShaderNodeMath", (1920, -840), operation="SUBTRACT")
+    gu.link(ng, min_b_dist, "Value", b_pen, 0)
+    gu.link(ng, sep_len, "Value", b_pen, 1)
+    b_pen_pos = gu.add_node(ng, "ShaderNodeMath", (2060, -840), operation="MAXIMUM")
+    gu.link(ng, b_pen, "Value", b_pen_pos, 0)
+    gu.set_input(b_pen_pos, 1, 0.0)
+    b_push_amt = gu.add_node(ng, "ShaderNodeMath", (2200, -840), operation="MULTIPLY")
+    gu.link(ng, b_pen_pos, "Value", b_push_amt, 0)
+    gu.set_input(b_push_amt, 1, 0.85)
+
+    b_push_vec = gu.add_node(ng, "ShaderNodeVectorMath", (2200, -700), operation="SCALE")
+    gu.link(ng, sep_dir, "Vector", b_push_vec, "Vector")
+    gu.link(ng, b_push_amt, "Value", b_push_vec, "Scale")
+
+    pos_after_balls = gu.add_node(ng, "ShaderNodeVectorMath", (1980, 160), operation="ADD")
+    gu.link(ng, pos_pred, "Vector", pos_after_balls, 0)
+    gu.link(ng, b_push_vec, "Vector", pos_after_balls, 1)
+
+    # ---- Collision 2: Signed-Distance Hero Surface Collision (NEVER traps inside!) ----
+    final_sim_pos = pos_after_balls
+    final_sim_vel = vel_damped
+    if hero_obj is not None:
+        obj_info = gu.add_node(ng, "GeometryNodeObjectInfo", (1420, -360), transform_space="RELATIVE")
+        gu.set_input(obj_info, "Object", hero_obj)
+        prox = gu.add_node(ng, "GeometryNodeProximity", (1620, -360), target_element="FACES")
+        gu.link(ng, obj_info, "Geometry", prox, "Geometry")
+        gu.link(ng, pos_after_balls, "Vector", prox, "Sample Position")
+
+        # True outward surface normal at closest point on hero mesh
+        surf_nrm_in = gu.add_node(ng, "GeometryNodeInputNormal", (1420, -560))
+        samp_nrm = gu.add_node(ng, "GeometryNodeSampleNearestSurface", (1620, -560), data_type="FLOAT_VECTOR")
+        gu.link(ng, obj_info, "Geometry", samp_nrm, "Mesh")
+        gu.link(ng, surf_nrm_in, "Normal", samp_nrm, "Value")
+        gu.link(ng, pos_after_balls, "Vector", samp_nrm, "Sample Position")
+
+        # Signed distance: positive outside hero, negative INSIDE hero!
+        h_delta = gu.add_node(ng, "ShaderNodeVectorMath", (1820, -340), operation="SUBTRACT")
+        gu.link(ng, pos_after_balls, "Vector", h_delta, 0)
+        gu.link(ng, prox, "Position", h_delta, 1)
+        signed_d = gu.add_node(ng, "ShaderNodeVectorMath", (1980, -340), operation="DOT_PRODUCT")
+        gu.link(ng, h_delta, "Vector", signed_d, 0)
+        gu.link(ng, samp_nrm, "Value", signed_d, 1)
+
+        min_h_dist = gu.add_node(ng, "ShaderNodeMath", (1820, -500), operation="MULTIPLY")
+        gu.link(ng, rd_rad, "Attribute", min_h_dist, 0)
+        gu.link(ng, one_m_ov, "Value", min_h_dist, 1)
+
+        # Penetration = max(min_h_dist - signed_d, 0) -> always pushes strictly OUTWARD!
+        h_pen = gu.add_node(ng, "ShaderNodeMath", (1980, -500), operation="SUBTRACT")
+        gu.link(ng, min_h_dist, "Value", h_pen, 0)
+        gu.link(ng, signed_d, "Value", h_pen, 1)
+        h_pen_pos = gu.add_node(ng, "ShaderNodeMath", (2120, -500), operation="MAXIMUM")
+        gu.link(ng, h_pen, "Value", h_pen_pos, 0)
+        gu.set_input(h_pen_pos, 1, 0.0)
+
+        h_push_vec = gu.add_node(ng, "ShaderNodeVectorMath", (2140, -340), operation="SCALE")
+        gu.link(ng, samp_nrm, "Value", h_push_vec, "Vector")
+        gu.link(ng, h_pen_pos, "Value", h_push_vec, "Scale")
+
+        pos_after_hero = gu.add_node(ng, "ShaderNodeVectorMath", (2140, 160), operation="ADD")
+        gu.link(ng, pos_after_balls, "Vector", pos_after_hero, 0)
+        gu.link(ng, h_push_vec, "Vector", pos_after_hero, 1)
+
+        # Gentle contact damping on velocity when touching hero
+        touch_cmp = gu.add_node(ng, "FunctionNodeCompare", (2120, -180), data_type="FLOAT", operation="GREATER_THAN")
+        gu.link(ng, h_pen_pos, "Value", touch_cmp, "A")
+        gu.set_input(touch_cmp, "B", 0.001)
+        damp_sw = gu.add_node(ng, "GeometryNodeSwitch", (2260, -160), input_type="FLOAT")
+        gu.link(ng, touch_cmp, "Result", damp_sw, "Switch")
+        gu.set_input(damp_sw, "False", 1.0)
+        gu.set_input(damp_sw, "True", 0.60)
+        vel_touch = gu.add_node(ng, "ShaderNodeVectorMath", (2280, 20), operation="SCALE")
+        gu.link(ng, vel_damped, "Vector", vel_touch, "Vector")
+        gu.link(ng, damp_sw, "Output", vel_touch, "Scale")
+
+        final_sim_pos = pos_after_hero
+        final_sim_vel = vel_touch
+
+    # Update point position & velocity inside Simulation Zone
+    sim_set_p = gu.add_node(ng, "GeometryNodeSetPosition", (2260, 220))
+    gu.link(ng, sim_in, "Geometry", sim_set_p, "Geometry")
+    gu.link(ng, final_sim_pos, "Vector", sim_set_p, "Position")
+
+    sim_st_vel = gu.add_node(ng, "GeometryNodeStoreNamedAttribute", (2340, 220), data_type="FLOAT_VECTOR", domain="POINT")
+    gu.link(ng, sim_set_p, "Geometry", sim_st_vel, "Geometry")
+    gu.set_input(sim_st_vel, "Name", "sm_vel")
+    gu.link(ng, final_sim_vel, "Vector", sim_st_vel, "Value")
+
+    gu.link(ng, sim_st_vel, "Geometry", sim_out, "Geometry")
+
+    # ---- Instance Pure Round Matte Clay Spheres ----
+    out_rad = gu.add_node(ng, "GeometryNodeInputNamedAttribute", (2460, -80), data_type="FLOAT")
+    gu.set_input(out_rad, "Name", "sm_rad")
+
+    ico = gu.add_node(ng, "GeometryNodeMeshIcoSphere", (2460, -240))
+    gu.set_input(ico, "Radius", 1.0)
+    gu.set_input(ico, "Subdivisions", 4)
+    ico_smooth = gu.add_node(ng, "GeometryNodeSetShadeSmooth", (2640, -240))
+    gu.link(ng, ico, "Mesh", ico_smooth, 0)
+    gu.set_input(ico_smooth, "Shade Smooth", True)
+
+    inst = gu.add_node(ng, "GeometryNodeInstanceOnPoints", (2680, 200))
+    gu.link(ng, sim_out, "Geometry", inst, "Points")
+    gu.link(ng, ico_smooth, 0, inst, "Instance")
+    gu.link(ng, out_rad, "Attribute", inst, "Scale")
+
+    set_mat = gu.add_node(ng, "GeometryNodeSetMaterial", (2860, 200))
+    gu.link(ng, inst, "Instances", set_mat, "Geometry")
+    gu.set_input(set_mat, "Material", gu.get_soft_ball_material())
+    gu.link(ng, set_mat, "Geometry", g_out, "Geometry")
+    return ng
+
+
+def _run_soft_balls(context, selected, props):
+    heroes = _resolve_owner_meshes(selected, "soft_balls")
+    hero = heroes[0] if heroes else None
+
+    if hero is not None:
+        _remove_fx_for_owner("soft_balls", hero.name)
+        center, _, _, max_dim = au.get_world_bbox_info(hero)
+        name = f"{gu.FX_PREFIX}SoftBalls_{hero.name}"
+    else:
+        _remove_fx_by_id("soft_balls")
+        center = context.scene.cursor.location.copy()
+        max_dim = 1.6
+        name = f"{gu.FX_PREFIX}SoftBalls"
+
+    col = gu.ensure_collection(context)
+    mesh = bpy.data.meshes.new(f"{gu.FX_PREFIX}SoftBallsMesh")
+    fx_obj = bpy.data.objects.new(name, mesh)
+    fx_obj.location = center
+    fx_obj[gu.FX_TAG] = "soft_balls"
+    if hero is not None:
+        fx_obj[gu.FX_OWNER_TAG] = hero.name
+    col.objects.link(fx_obj)
+
+    ng = _build_soft_balls_gn(hero_obj=hero)
+    mod = gu.attach_gn_modifier(fx_obj, f"{gu.FX_MOD_PREFIX}SoftBalls", ng, "soft_balls")
+    gu.set_mod_input(mod, "Count", 18)
+    gu.set_mod_input(mod, "Ball Size", max(0.08, max_dim * 0.17) * props.intensity)
+    gu.set_mod_input(mod, "Size Variance", 0.88)
+    gu.set_mod_input(mod, "Start Spread", max(1.4, max_dim * 1.45) * props.intensity)
+    gu.set_mod_input(mod, "Attract Force", max(3.5, max_dim * 3.8))
+    gu.set_mod_input(mod, "Softness", 0.15)
+    gu.set_mod_input(mod, "Damping", 0.88)
+    gu.set_mod_input(mod, "Stagger", 1.4)
+    gu.set_mod_input(mod, "Speed", 1.0)
+    gu.set_mod_input(mod, "Seed", 7)
+
+    # Start playback cleanly from frame 1 so the Simulation Zone runs freshly!
+    if context.scene.frame_end < 150:
+        context.scene.frame_end = 150
+
+    target_label = hero.name if hero else "3D cursor"
+    return [fx_obj], f"Added live Soft Balls Simulation around {target_label}! (Play from start frame)"
+
+
+# ---------------------------------------------------------------------------
 # Registry
 # ---------------------------------------------------------------------------
 
 MAGIC_PRESETS = [
+    {"id": "soft_balls", "name": "Soft Balls", "icon": "META_BALL", "desc": "Orbiting soft matte clay spheres that cushion around your object", "func": _run_soft_balls},
     {"id": "bubbles_on_path", "name": "Bubbles Path", "icon": "CURVE_DATA", "desc": "Flowing & mergeable bubbles along a curve", "func": _run_bubbles_on_path},
     {"id": "slideshow_b", "name": "Slideshow B", "icon": "SEQ_PREVIEW", "desc": "Dynamic diagonal product slideshow rail", "func": _run_slideshow_b},
     {"id": "good_shapekeys", "name": "Good Shapekeys", "icon": "SHAPEKEY_DATA", "desc": "Proximity noise bump morph across any mesh", "func": _run_good_shapekeys},

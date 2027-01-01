@@ -364,3 +364,53 @@ def get_sparkle_material():
     _set_bsdf(bsdf, "Emission Strength", 8.0)
     _set_bsdf(bsdf, "Roughness", 0.1)
     return mat
+
+
+def get_soft_ball_material():
+    """Warm matte bisque-clay studio material with subtle micro-grain & soft subsurface."""
+    mat = _get_or_create_mat("SM_Mat_SoftBallClay")
+    nt = mat.node_tree
+    bsdf = _get_bsdf(mat)
+
+    _set_bsdf(bsdf, "Base Color", (0.89, 0.84, 0.74, 1.0))
+    _set_bsdf(bsdf, "Roughness", 0.66)
+    _set_bsdf(bsdf, "Subsurface Weight", 0.24)
+    _set_bsdf(bsdf, "Subsurface Scale", 0.10)
+    _set_bsdf(bsdf, "Specular IOR Level", 0.44)
+    _set_bsdf(bsdf, "Coat Weight", 0.08)
+    _set_bsdf(bsdf, "Coat Roughness", 0.42)
+
+    # Subtle tactile matte ceramic micro-texture (procedural, zero external assets)
+    if nt.nodes.get("SM_SoftClayNoise") is None:
+        tex_coord = nt.nodes.new("ShaderNodeTexCoord")
+        tex_coord.name = "SM_SoftClayCoord"
+        tex_coord.location = (-720, -180)
+
+        noise = nt.nodes.new("ShaderNodeTexNoise")
+        noise.name = "SM_SoftClayNoise"
+        noise.location = (-520, -180)
+        noise.inputs["Scale"].default_value = 34.0
+        noise.inputs["Detail"].default_value = 6.0
+        noise.inputs["Roughness"].default_value = 0.62
+
+        rough_map = nt.nodes.new("ShaderNodeMapRange")
+        rough_map.name = "SM_SoftClayRoughMap"
+        rough_map.location = (-300, -80)
+        rough_map.inputs["From Min"].default_value = 0.25
+        rough_map.inputs["From Max"].default_value = 0.75
+        rough_map.inputs["To Min"].default_value = 0.58
+        rough_map.inputs["To Max"].default_value = 0.78
+
+        bump = nt.nodes.new("ShaderNodeBump")
+        bump.name = "SM_SoftClayBump"
+        bump.location = (-260, -280)
+        bump.inputs["Strength"].default_value = 0.045
+        bump.inputs["Distance"].default_value = 0.008
+
+        nt.links.new(tex_coord.outputs["Object"], noise.inputs["Vector"])
+        nt.links.new(noise.outputs["Fac"], rough_map.inputs["Value"])
+        nt.links.new(rough_map.outputs["Result"], bsdf.inputs["Roughness"])
+        nt.links.new(noise.outputs["Fac"], bump.inputs["Height"])
+        nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+
+    return mat
