@@ -61,6 +61,7 @@ A mechanical engineering student's 3D lab: finished product renders and planetar
 | `02` | [**exo-planet**](projects/exo-planet/) | Procedural world · Layered Noise, Layer Weight rim, 250 mm framing | `2160 × 3840` · Cycles | Complete |
 | `03` | [**droplet-generator**](projects/droplet-generator/) | Collision-aware procedural water &amp; rain trails | Blender `5.2` Add-on | In progress |
 | `04` | [**smart-studio-lighting**](addon/blender/studio_lighting/) | One-click scene-aware studio lighting rig &amp; HDRI | Blender `3.6+` Extension | Complete |
+| `05` | [**snap-motion**](addon/blender/snap-motion/) | Procedural motion presets for products and cameras | Blender Add-on | Complete |
 
 ---
 
@@ -72,7 +73,7 @@ A mechanical engineering student's 3D lab: finished product renders and planetar
 
 </div>
 
-### 03.1 · Droplet Generator (`v1.4.1`)
+### 03.1 · Droplet Generator (`v1.4.8`)
 
 [**Droplet Generator**](addon/blender/droplet-gen/) is a procedural Blender add-on that scatters collision-aware water layers over any mesh without altering the base object.
 
@@ -122,6 +123,22 @@ A mechanical engineering student's 3D lab: finished product renders and planetar
 | **Split Cinema** | Stylized shots | Opposing warm and cool keys |
 
 - **Packaging &amp; Manifest:** [`blender_manifest.toml`](addon/blender/studio_lighting/blender_manifest.toml) · [`scripts/package_addon.py`](addon/blender/studio_lighting/scripts/package_addon.py)
+
+---
+
+### 03.3 · Snap Motion (`v3.6.0`)
+
+[**SnapMotion**](addon/blender/snap-motion/) is a Blender sidebar toolkit with 52 procedural motion presets for product visuals, motion graphics, and camera work without manual keyframing.
+
+| Tab | Presets | Examples |
+|---|---|---|
+| **Effects** | 17 | Tornado, Ice Shatter, Product Slideshow |
+| **In / Out** | 10 | Pop In, Drop & Bounce, Tumble Out |
+| **Loops** | 11 | Float, Turntable, Heartbeat |
+| **Paths** | 8 | Roll In, Follow Curve, Spiral In |
+| **Camera** | 6 | Orbit 360, Dolly Zoom, Handheld Shake |
+
+Sidebar controls cover timing, spring and bounce, stagger between objects, saved settings, and keyframe baking. Details in the [add-on README](addon/blender/snap-motion/README.md).
 
 ---
 
@@ -202,6 +219,7 @@ Every piece follows a five-pass discipline documented in [`docs/workflow.md`](do
 │
 ├── addon/blender/          # Blender add-ons
 │   ├── droplet-gen/        # Source, flow modules, Blender stubs, pytest suite
+│   ├── snap-motion/        # SnapMotion motion-preset toolkit
 │   └── studio_lighting/    # Smart Studio Lighting extension, packaging & tests
 │
 ├── scripts/                # Standalone Python & Resolve automation
