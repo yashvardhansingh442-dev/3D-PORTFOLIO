@@ -1,7 +1,7 @@
 bl_info = {
     "name": "SnapMotion",
     "author": "SnapMotion",
-    "version": (3, 6, 0),
+    "version": (3, 8, 0),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar (N) > SnapMotion",
     "description": "52 curated procedural motion presets for Blender (Effects, In/Out, Loops, Paths & Camera)",

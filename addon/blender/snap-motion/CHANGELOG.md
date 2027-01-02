@@ -1,5 +1,29 @@
 # Changelog — SnapMotion
 
+## [3.8.0] — 2027-01-02 (Build Reveal v2 Upgrade)
+### Improved
+- **Build Reveal (`mesh_gen` v2 — `Effects → Reshape the Mesh`):**
+  - **Arbitrary 3D sweep direction:** Driven by `dot(pos - eff_loc, rotate(Z, eff_rot))` — responds to **Timing → Direction** (`UP`, `DOWN`, `LEFT`, `RIGHT`, `FRONT`, `BACK`) AND interactive viewport rotation of the `MeshGen` arrow Empty!
+  - **4D living shimmer noise:** Centers noise around `0` so finished geometry is bit-exact; adds auto-scaled `Noise Scale` and `Shimmer Speed`.
+  - **Organic sparkle glints:** Seeded `Random Value` thinning (`Sparkle Density`), varied size (`0.35×–1.45×` × object-scaled `Sparkle Size`), and smooth sine bell-envelope fade across the active growth lip.
+  - **Quadratic tuck-and-lock pop:** Smoothstep face grow + eased outward normal pop that locks completely flush behind the plane (`0` displacement).
+  - **Subdivision safety & exact bounds:** Uses `quality.clamp_subdiv_level()` (max 250k faces) and `get_hierarchy_world_bbox_info()` so start is 100% hidden and end is 100% revealed.
+  - **Commercial easing & UID ownership:** Uses `commercial_in_out` Bezier handles and UID-stamped effector cleanup.
+
+## [3.7.0] — 2027-01-02 (Premium Physics Polish — Path Stream & Ring Fan)
+### Improved
+- **Path Stream (`path_stream` v2):**
+  - Added organic **Center Slow** pacing warp (`u - (amp/τ)·sin(τ·u)`) so products glide faster at entry/exit and linger subtly in the hero center.
+  - Added sculptural **Helix Offset** radial fan perpendicular to the curve (weighted by the bell taper so ends stay pinned).
+  - Added **Tilt Angle** control (default ~60°) so products lean gracefully across the curved ribbon while corkscrewing.
+  - Wider studio S-curve with higher resolution (`resolution_u = 48`).
+  - Reversibly auto-hides the original hero object for instant one-click renders (Trash restores original `hide_viewport`/`hide_render`).
+- **Ring Fan (`ring_fan` v2):**
+  - Added **wave-staggered sweep (`Stagger Lag`)** so lead bottles race ahead while trailing bottles cascade behind in a card-deck accordion.
+  - Replaced simple Bezier curve with **every-frame physics `Progress` curve**: cushioned damped spring unfurl (`spring(18, 0.62)` with subtle overshoot settle) → hero hold with living **Hold Drift** (`10°`) → smooth `C2` quintic fold back.
+  - Added **coplanar landing** (depth micro-fan collapses flush to `Y=0` when fanned open), **launch scale swell** (`0.90 → 1.0`), and more generous default spacing (`1.48× max_dim`).
+  - Reversibly auto-hides the original hero object (Trash restores it).
+
 ## [3.6.0] — 2027-01-02 (Path Stream & Ring Fan)
 ### Added
 - **Path Stream (`path_stream` — Effects → Stage & Showcase):** Streams instances of your product continuously along a curved 3D path (auto-generated diagonal S-curve or any selected Curve) with bell-curve entry/exit scale taper and progressive helical corkscrew twist. Live controls: `Count`, `Speed`, `Twist Turns`, `Spin Speed`, `End Taper`, `Instance Scale`.

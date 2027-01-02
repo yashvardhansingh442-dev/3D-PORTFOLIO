@@ -1183,113 +1183,175 @@ def _run_the_tornado(context, selected, props):
 
 
 # ---------------------------------------------------------------------------
-# 9. MeshGen — Smooth procedural mesh growth out of nothing + rim sparkles!
+# 9. MeshGen / Build Reveal v2 — Directional 4D procedural growth + glints!
 # ---------------------------------------------------------------------------
 
 def _build_meshgen_gn(effector, name="SM_GN_MeshGen"):
-    ng, g_in, g_out = gu.new_gn_group(name, fx_id="mesh_gen")
+    ng, g_in, g_out = gu.new_gn_group(name, fx_id="mesh_gen", version=2)
     gu.add_socket(ng, "Geometry", "INPUT", "NodeSocketGeometry")
-    gu.add_socket(ng, "Edge Band", "INPUT", "NodeSocketFloat", default=0.55, min_val=0.05, max_val=3.0)
-    gu.add_socket(ng, "Noise Amp", "INPUT", "NodeSocketFloat", default=0.35, min_val=0.0, max_val=2.0)
-    gu.add_socket(ng, "Pop Offset", "INPUT", "NodeSocketFloat", default=0.14, min_val=0.0, max_val=100.0)
+    gu.add_socket(ng, "Edge Band", "INPUT", "NodeSocketFloat", default=0.55, min_val=0.05, max_val=5.0)
+    gu.add_socket(ng, "Noise Amp", "INPUT", "NodeSocketFloat", default=0.25, min_val=0.0, max_val=3.0)
+    gu.add_socket(ng, "Noise Scale", "INPUT", "NodeSocketFloat", default=2.6, min_val=0.2, max_val=15.0)
+    gu.add_socket(ng, "Shimmer Speed", "INPUT", "NodeSocketFloat", default=0.45, min_val=0.0, max_val=4.0)
+    gu.add_socket(ng, "Pop Offset", "INPUT", "NodeSocketFloat", default=0.14, min_val=0.0, max_val=5.0)
     gu.add_socket(ng, "Sparkles", "INPUT", "NodeSocketBool", default=True)
+    gu.add_socket(ng, "Sparkle Size", "INPUT", "NodeSocketFloat", default=0.03, min_val=0.002, max_val=0.5)
+    gu.add_socket(ng, "Sparkle Density", "INPUT", "NodeSocketFloat", default=0.35, min_val=0.0, max_val=1.0)
     gu.add_socket(ng, "Detail", "INPUT", "NodeSocketInt", default=2, min_val=0, max_val=4)
     gu.add_socket(ng, "Geometry", "OUTPUT", "NodeSocketGeometry")
 
-    sub_in = gu.add_node(ng, "GeometryNodeSubdivisionSurface", (-900, 120))
+    sub_in = gu.add_node(ng, "GeometryNodeSubdivideMesh", (-1080, 140))
     gu.link(ng, g_in, "Geometry", sub_in, "Mesh")
     gu.link(ng, g_in, "Detail", sub_in, "Level")
-    gu.set_input(sub_in, "Edge Crease", 1.0)
 
-    pos = gu.add_node(ng, "GeometryNodeInputPosition", (-720, 120))
-    sep = gu.add_node(ng, "ShaderNodeSeparateXYZ", (-540, 120))
-    gu.link(ng, pos, "Position", sep, "Vector")
+    pos = gu.add_node(ng, "GeometryNodeInputPosition", (-900, 140))
 
-    eff_info = gu.add_node(ng, "GeometryNodeObjectInfo", (-720, -140), transform_space="RELATIVE")
+    # Arbitrary 3D sweep plane driven by Effector arrow's location AND rotation!
+    # signed_dist = dot(pos - eff_loc, rotate((0, 0, 1), eff_rot))
+    eff_info = gu.add_node(ng, "GeometryNodeObjectInfo", (-900, -140), transform_space="RELATIVE")
     gu.set_input(eff_info, "Object", effector)
-    eff_sep = gu.add_node(ng, "ShaderNodeSeparateXYZ", (-540, -140))
-    gu.link(ng, eff_info, "Location", eff_sep, "Vector")
 
-    noise = gu.add_node(ng, "ShaderNodeTexNoise", (-540, -340))
-    gu.set_input(noise, "Scale", 3.2)
-    gu.set_input(noise, "Detail", 3.0)
+    rel_pos = gu.add_node(ng, "ShaderNodeVectorMath", (-700, 60), operation="SUBTRACT")
+    gu.link(ng, pos, "Position", rel_pos, 0)
+    gu.link(ng, eff_info, "Location", rel_pos, 1)
+
+    plane_nrm = gu.add_node(ng, "FunctionNodeRotateVector", (-700, -160))
+    gu.set_input(plane_nrm, "Vector", (0.0, 0.0, 1.0))
+    gu.link(ng, eff_info, "Rotation", plane_nrm, "Rotation")
+
+    signed_d = gu.add_node(ng, "ShaderNodeVectorMath", (-520, 0), operation="DOT_PRODUCT")
+    gu.link(ng, rel_pos, "Vector", signed_d, 0)
+    gu.link(ng, plane_nrm, "Vector", signed_d, 1)
+
+    # 4D living shimmer noise centered around 0 (so completed geometry is bit-exact!)
+    time_n = gu.add_node(ng, "GeometryNodeInputSceneTime", (-900, -380))
+    t_mul = gu.add_node(ng, "ShaderNodeMath", (-720, -380), operation="MULTIPLY")
+    gu.link(ng, time_n, "Seconds", t_mul, 0)
+    gu.link(ng, g_in, "Shimmer Speed", t_mul, 1)
+
+    noise = gu.add_node(ng, "ShaderNodeTexNoise", (-540, -340), noise_dimensions="4D")
     gu.link(ng, pos, "Position", noise, "Vector")
-    n_mul = gu.add_node(ng, "ShaderNodeMath", (-340, -340), operation="MULTIPLY")
-    gu.link(ng, noise, 0, n_mul, 0)
+    gu.link(ng, t_mul, "Value", noise, "W")
+    gu.link(ng, g_in, "Noise Scale", noise, "Scale")
+    gu.set_input(noise, "Detail", 3.0)
+    gu.set_input(noise, "Roughness", 0.55)
+
+    n_center = gu.add_node(ng, "ShaderNodeMath", (-360, -340), operation="SUBTRACT")
+    gu.link(ng, noise, 0, n_center, 0)
+    gu.set_input(n_center, 1, 0.5)
+    n_mul = gu.add_node(ng, "ShaderNodeMath", (-200, -340), operation="MULTIPLY")
+    gu.link(ng, n_center, "Value", n_mul, 0)
     gu.link(ng, g_in, "Noise Amp", n_mul, 1)
 
-    # Signed height relative to sweeping build plane
-    diff = gu.add_node(ng, "ShaderNodeMath", (-340, 40), operation="SUBTRACT")
-    gu.link(ng, sep, "Z", diff, 0)
-    gu.link(ng, eff_sep, "Z", diff, 1)
     d_noisy = gu.add_node(ng, "ShaderNodeMath", (-180, -40), operation="ADD")
-    gu.link(ng, diff, "Value", d_noisy, 0)
+    gu.link(ng, signed_d, "Value", d_noisy, 0)
     gu.link(ng, n_mul, "Value", d_noisy, 1)
 
-    # Delete faces strictly above build plane
+    # Delete faces strictly ahead of the sweeping build band
     cmp_del = gu.add_node(ng, "FunctionNodeCompare", (0, -40), data_type="FLOAT", operation="GREATER_THAN")
     gu.link(ng, d_noisy, "Value", cmp_del, "A")
     gu.link(ng, g_in, "Edge Band", cmp_del, "B")
 
-    del_geo = gu.add_node(ng, "GeometryNodeDeleteGeometry", (180, 120), domain="FACE")
+    del_geo = gu.add_node(ng, "GeometryNodeDeleteGeometry", (180, 140), domain="FACE")
     gu.link(ng, sub_in, "Mesh", del_geo, "Geometry")
     gu.link(ng, cmp_del, "Result", del_geo, "Selection")
 
-    # Smooth scale grow along edge band
+    # Smoothstep scale grow (1.0 behind plane -> 0.001 at leading lip)
     band_sc = gu.add_node(ng, "ShaderNodeMapRange", (0, -240), interpolation_type="SMOOTHSTEP")
     gu.set_input(band_sc, "From Min", 0.0, "VALUE")
     gu.link(ng, g_in, "Edge Band", band_sc, "From Max", to_type="VALUE")
     gu.set_input(band_sc, "To Min", 1.0, "VALUE")
-    gu.set_input(band_sc, "To Max", 0.01, "VALUE")
+    gu.set_input(band_sc, "To Max", 0.001, "VALUE")
     gu.link(ng, d_noisy, "Value", band_sc, "Value")
 
-    sc_el = gu.add_node(ng, "GeometryNodeScaleElements", (360, 120), domain="FACE")
+    sc_el = gu.add_node(ng, "GeometryNodeScaleElements", (360, 140), domain="FACE")
     gu.link(ng, del_geo, "Geometry", sc_el, "Geometry")
     gu.link(ng, band_sc, "Result", sc_el, "Scale")
 
-    # Slight outward pop offset along normal at rim
+    # Smooth outward tuck-and-lock normal pop (strictly 0 behind plane!)
     nrm = gu.add_node(ng, "GeometryNodeInputNormal", (180, -440))
     inv_sc = gu.add_node(ng, "ShaderNodeMath", (180, -260), operation="SUBTRACT")
     gu.set_input(inv_sc, 0, 1.0)
     gu.link(ng, band_sc, "Result", inv_sc, 1)
-    pop_m = gu.add_node(ng, "ShaderNodeMath", (340, -340), operation="MULTIPLY")
-    gu.link(ng, inv_sc, "Value", pop_m, 0)
+    # Quadratic ease so faces seat flush with zero lingering lift
+    pop_ease = gu.add_node(ng, "ShaderNodeMath", (340, -260), operation="POWER")
+    gu.link(ng, inv_sc, "Value", pop_ease, 0)
+    gu.set_input(pop_ease, 1, 1.6)
+    pop_m = gu.add_node(ng, "ShaderNodeMath", (500, -300), operation="MULTIPLY")
+    gu.link(ng, pop_ease, "Value", pop_m, 0)
     gu.link(ng, g_in, "Pop Offset", pop_m, 1)
-    pop_v = gu.add_node(ng, "ShaderNodeVectorMath", (480, -380), operation="SCALE")
+    pop_v = gu.add_node(ng, "ShaderNodeVectorMath", (640, -360), operation="SCALE")
     gu.link(ng, nrm, "Normal", pop_v, "Vector")
     gu.link(ng, pop_m, "Value", pop_v, "Scale")
 
-    set_pos = gu.add_node(ng, "GeometryNodeSetPosition", (520, 120))
+    set_pos = gu.add_node(ng, "GeometryNodeSetPosition", (560, 140))
     gu.link(ng, sc_el, "Geometry", set_pos, "Geometry")
     gu.link(ng, pop_v, "Vector", set_pos, "Offset")
 
-    # Sparkle glints hovering right on the glowing rim!
-    in_band_a = gu.add_node(ng, "FunctionNodeCompare", (200, -640), data_type="FLOAT", operation="GREATER_THAN")
-    gu.link(ng, d_noisy, "Value", in_band_a, "A")
-    gu.set_input(in_band_a, "B", -0.05)
-    in_band_b = gu.add_node(ng, "FunctionNodeCompare", (200, -780), data_type="FLOAT", operation="LESS_THAN")
-    gu.link(ng, d_noisy, "Value", in_band_b, "A")
-    gu.link(ng, g_in, "Edge Band", in_band_b, "B")
-    and_band = gu.add_node(ng, "FunctionNodeBooleanMath", (380, -700), operation="AND")
-    gu.link(ng, in_band_a, "Result", and_band, 0)
-    gu.link(ng, in_band_b, "Result", and_band, 1)
+    # Varied, thinned, bell-faded sparkle glints hovering right on the active growth lip!
+    band_u = gu.add_node(ng, "ShaderNodeMapRange", (40, -640), clamp=True)
+    gu.set_input(band_u, "From Min", 0.0, "VALUE")
+    gu.link(ng, g_in, "Edge Band", band_u, "From Max", to_type="VALUE")
+    gu.set_input(band_u, "To Min", 0.0, "VALUE")
+    gu.set_input(band_u, "To Max", math.pi, "VALUE")
+    gu.link(ng, d_noisy, "Value", band_u, "Value")
 
-    spark_geo = gu.add_node(ng, "GeometryNodeMeshIcoSphere", (380, -880))
-    gu.set_input(spark_geo, "Radius", 0.045)
-    gu.set_input(spark_geo, "Subdivisions", 1)
-    sparks = gu.add_node(ng, "GeometryNodeInstanceOnPoints", (560, -700))
+    in_a = gu.add_node(ng, "FunctionNodeCompare", (200, -560), data_type="FLOAT", operation="GREATER_THAN")
+    gu.link(ng, d_noisy, "Value", in_a, "A")
+    gu.set_input(in_a, "B", 0.0)
+    in_b = gu.add_node(ng, "FunctionNodeCompare", (200, -700), data_type="FLOAT", operation="LESS_THAN")
+    gu.link(ng, d_noisy, "Value", in_b, "A")
+    gu.link(ng, g_in, "Edge Band", in_b, "B")
+    in_band = gu.add_node(ng, "FunctionNodeBooleanMath", (380, -620), operation="AND")
+    gu.link(ng, in_a, "Result", in_band, 0)
+    gu.link(ng, in_b, "Result", in_band, 1)
+
+    rnd_keep = gu.add_node(ng, "FunctionNodeRandomValue", (200, -860), data_type="FLOAT")
+    gu.set_input(rnd_keep, "Min", 0.0)
+    gu.set_input(rnd_keep, "Max", 1.0)
+    gu.set_input(rnd_keep, "Seed", 17)
+    keep_cmp = gu.add_node(ng, "FunctionNodeCompare", (380, -860), data_type="FLOAT", operation="LESS_THAN")
+    gu.link(ng, rnd_keep, "Value", keep_cmp, "A")
+    gu.link(ng, g_in, "Sparkle Density", keep_cmp, "B")
+
+    sel_spark = gu.add_node(ng, "FunctionNodeBooleanMath", (540, -700), operation="AND")
+    gu.link(ng, in_band, "Boolean", sel_spark, 0)
+    gu.link(ng, keep_cmp, "Result", sel_spark, 1)
+
+    # Sparkle scale = sin(band_u) * random(0.35..1.45) * Sparkle Size
+    glint_env = gu.add_node(ng, "ShaderNodeMath", (220, -1000), operation="SINE")
+    gu.link(ng, band_u, "Result", glint_env, 0)
+    rnd_sc = gu.add_node(ng, "FunctionNodeRandomValue", (220, -1160), data_type="FLOAT")
+    gu.set_input(rnd_sc, "Min", 0.35)
+    gu.set_input(rnd_sc, "Max", 1.45)
+    gu.set_input(rnd_sc, "Seed", 42)
+    sc_m1 = gu.add_node(ng, "ShaderNodeMath", (420, -1040), operation="MULTIPLY")
+    gu.link(ng, glint_env, "Value", sc_m1, 0)
+    gu.link(ng, rnd_sc, "Value", sc_m1, 1)
+    sc_m2 = gu.add_node(ng, "ShaderNodeMath", (580, -1040), operation="MULTIPLY")
+    gu.link(ng, sc_m1, "Value", sc_m2, 0)
+    gu.link(ng, g_in, "Sparkle Size", sc_m2, 1)
+
+    spark_geo = gu.add_node(ng, "GeometryNodeMeshIcoSphere", (540, -880))
+    gu.set_input(spark_geo, "Radius", 1.0)
+    gu.set_input(spark_geo, "Subdivisions", 2)
+    spark_smooth = gu.add_node(ng, "GeometryNodeSetShadeSmooth", (640, -880))
+    gu.link(ng, spark_geo, "Mesh", spark_smooth, 0)
+    gu.set_input(spark_smooth, "Shade Smooth", True)
+    sparks = gu.add_node(ng, "GeometryNodeInstanceOnPoints", (740, -700))
     gu.link(ng, sub_in, "Mesh", sparks, "Points")
-    gu.link(ng, and_band, "Boolean", sparks, "Selection")
-    gu.link(ng, spark_geo, "Mesh", sparks, "Instance")
-    spark_mat = gu.add_node(ng, "GeometryNodeSetMaterial", (720, -700))
+    gu.link(ng, sel_spark, "Boolean", sparks, "Selection")
+    gu.link(ng, spark_smooth, 0, sparks, "Instance")
+    gu.link(ng, sc_m2, "Value", sparks, "Scale")
+    spark_mat = gu.add_node(ng, "GeometryNodeSetMaterial", (920, -700))
     gu.link(ng, sparks, "Instances", spark_mat, "Geometry")
     gu.set_input(spark_mat, "Material", gu.get_sparkle_material())
 
-    sw_sparks = gu.add_node(ng, "GeometryNodeSwitch", (840, -140), input_type="GEOMETRY")
+    sw_sparks = gu.add_node(ng, "GeometryNodeSwitch", (960, -120), input_type="GEOMETRY")
     gu.link(ng, g_in, "Sparkles", sw_sparks, "Switch")
     gu.link(ng, spark_mat, "Geometry", sw_sparks, "True")
 
-    join = gu.add_node(ng, "GeometryNodeJoinGeometry", (960, 80))
+    join = gu.add_node(ng, "GeometryNodeJoinGeometry", (1120, 100))
     gu.link(ng, set_pos, "Geometry", join, "Geometry")
     gu.link(ng, sw_sparks, "Output", join, "Geometry")
     gu.link(ng, join, "Geometry", g_out, "Geometry")
@@ -1297,6 +1359,8 @@ def _build_meshgen_gn(effector, name="SM_GN_MeshGen"):
 
 
 def _run_mesh_gen(context, selected, props):
+    from ..core.scene import ownership, quality
+
     meshes = _resolve_owner_meshes(selected, "mesh_gen")
     if not meshes:
         return [], "Select a mesh object first for Build Reveal."
@@ -1304,28 +1368,53 @@ def _run_mesh_gen(context, selected, props):
     col = gu.ensure_collection(context)
     base = context.scene.frame_current if props.use_current_frame else context.scene.frame_start
     scaled_dur = mt.duration_frames(props, context.scene, min_frames=4)
-    dur = max(mt.sec_to_frames(1.25, context.scene), scaled_dur * 2)
+    dur = max(mt.sec_to_frames(2.2, context.scene), scaled_dur * 2)
+
+    # Sweep direction from Timing -> Direction (rotate arrow Empty so users can also aim it freely!)
+    sweep_dir = au.get_direction_vector(getattr(props, "direction", "UP"))
+    if sweep_dir.length < 1e-6:
+        sweep_dir = Vector((0.0, 0.0, 1.0))
+    eff_rot = Vector((0.0, 0.0, 1.0)).rotation_difference(sweep_dir.normalized()).to_euler("XYZ")
 
     for obj in meshes:
         _remove_fx_for_owner("mesh_gen", obj.name)
-        center, size, min_z, max_dim = au.get_world_bbox_info(obj)
-        max_z = min_z + size.z
+        center, size, _, max_dim = au.get_hierarchy_world_bbox_info(obj)
+        # Half-extent projected onto sweep axis guarantees 100% hidden at start & 100% solid at end
+        half_span = (
+            abs(sweep_dir.x) * size.x
+            + abs(sweep_dir.y) * size.y
+            + abs(sweep_dir.z) * size.z
+        ) * 0.5
+        edge_band = max(0.15, half_span * 2.0 * 0.24)
+        noise_amp = max(0.06, half_span * 2.0 * 0.14) * props.intensity
+        margin = edge_band + noise_amp + half_span * 0.18
+
+        uid = ownership.new_uid()
         eff = bpy.data.objects.new(f"{gu.FX_PREFIX}MeshGen_{obj.name}", None)
+        ownership.stamp(eff, uid, system_id="mesh_gen", role="helper")
         eff.empty_display_type = "SINGLE_ARROW"
-        eff.empty_display_size = max_dim * 0.45
+        eff.empty_display_size = max(0.35, max_dim * 0.45)
+        eff.rotation_euler = eff_rot
         eff[gu.FX_TAG] = "mesh_gen"
         eff[gu.FX_OWNER_TAG] = obj.name
         col.objects.link(eff)
 
-        au.insert_key(eff, "location", Vector((center.x, center.y, min_z - size.z * 0.25)), base)
-        au.insert_key(eff, "location", Vector((center.x, center.y, max_z + size.z * 0.35)), base + dur)
-        au.set_all_curves_interpolation(eff, "BEZIER", "EASE_IN_OUT", {"location"})
+        p_start = center - sweep_dir * (half_span + margin)
+        p_end = center + sweep_dir * (half_span + margin)
+        au.insert_key(eff, "location", p_start, base)
+        au.insert_key(eff, "location", p_end, base + dur)
+        mt.apply_bezier_curve(eff, {"location"}, base, base + dur, "commercial_in_out")
 
         ng = _build_meshgen_gn(eff)
         mod = gu.attach_gn_modifier(obj, f"{gu.FX_MOD_PREFIX}MeshGen", ng, "mesh_gen")
-        gu.set_mod_input(mod, "Edge Band", max(0.2, size.z * 0.28))
-        gu.set_mod_input(mod, "Noise Amp", max(0.1, size.z * 0.14) * props.intensity)
-        gu.set_mod_input(mod, "Pop Offset", max(0.05, max_dim * 0.08))
+        gu.set_mod_input(mod, "Edge Band", edge_band)
+        gu.set_mod_input(mod, "Noise Amp", noise_amp)
+        gu.set_mod_input(mod, "Noise Scale", max(0.8, 3.0 / max(0.5, max_dim * 0.5)))
+        gu.set_mod_input(mod, "Shimmer Speed", 0.45)
+        gu.set_mod_input(mod, "Pop Offset", max(0.04, max_dim * 0.075))
+        gu.set_mod_input(mod, "Sparkle Size", max(0.010, max_dim * 0.015))
+        gu.set_mod_input(mod, "Sparkle Density", 0.32)
+        gu.set_mod_input(mod, "Detail", quality.clamp_subdiv_level(obj, 3, max_faces=250_000))
 
     return meshes, f"Applied Build Reveal to {len(meshes)} mesh(es)!"
 
@@ -2323,18 +2412,17 @@ def _run_soft_balls(context, selected, props):
 # ---------------------------------------------------------------------------
 
 def _create_path_stream_curve(context, center, scale=1.0):
-    """Create a tilted diagonal studio S-curve matching the motion-path video."""
+    """Create a sculpted diagonal studio S-curve with graceful depth sweep."""
     col = gu.ensure_collection(context)
     curve_data = bpy.data.curves.new(f"{gu.FX_PREFIX}PathStreamCurve", type="CURVE")
     curve_data.dimensions = "3D"
-    curve_data.resolution_u = 32
+    curve_data.resolution_u = 48
     spline = curve_data.splines.new("BEZIER")
-    # Diagonal arc tilted ~32° from bottom-left to top-right in front of the camera (XZ plane + subtle Y bow)
     pts = [
-        center + Vector((-3.2 * scale,  0.25 * scale, -2.0 * scale)),
-        center + Vector((-1.1 * scale, -0.35 * scale, -0.55 * scale)),
-        center + Vector(( 1.0 * scale,  0.30 * scale,  0.75 * scale)),
-        center + Vector(( 3.1 * scale, -0.20 * scale,  1.95 * scale)),
+        center + Vector((-3.9 * scale,  0.35 * scale, -2.35 * scale)),
+        center + Vector((-1.35 * scale, -0.45 * scale, -0.70 * scale)),
+        center + Vector(( 1.25 * scale,  0.40 * scale,  0.85 * scale)),
+        center + Vector(( 3.85 * scale, -0.30 * scale,  2.30 * scale)),
     ]
     spline.bezier_points.add(len(pts) - 1)
     for i, co in enumerate(pts):
@@ -2348,105 +2436,155 @@ def _create_path_stream_curve(context, center, scale=1.0):
 
 
 def _build_path_stream_gn(hero_obj, curve_obj, name="SM_GN_PathStream"):
-    ng, g_in, g_out = gu.new_gn_group(name, fx_id="path_stream")
+    ng, g_in, g_out = gu.new_gn_group(name, fx_id="path_stream", version=2)
     gu.add_socket(ng, "Geometry", "INPUT", "NodeSocketGeometry")
     gu.add_socket(ng, "Count", "INPUT", "NodeSocketInt", default=14, min_val=2, max_val=80)
-    gu.add_socket(ng, "Speed", "INPUT", "NodeSocketFloat", default=0.18, min_val=-2.0, max_val=2.0)
-    gu.add_socket(ng, "Twist Turns", "INPUT", "NodeSocketFloat", default=1.5, min_val=-6.0, max_val=6.0)
-    gu.add_socket(ng, "Spin Speed", "INPUT", "NodeSocketFloat", default=0.25, min_val=-4.0, max_val=4.0)
+    gu.add_socket(ng, "Speed", "INPUT", "NodeSocketFloat", default=0.16, min_val=-2.0, max_val=2.0)
+    gu.add_socket(ng, "Center Slow", "INPUT", "NodeSocketFloat", default=0.28, min_val=0.0, max_val=0.9)
+    gu.add_socket(ng, "Twist Turns", "INPUT", "NodeSocketFloat", default=1.65, min_val=-6.0, max_val=6.0)
+    gu.add_socket(ng, "Tilt Angle", "INPUT", "NodeSocketFloat", default=1.05, min_val=-1.57, max_val=1.57, subtype="ANGLE")
+    gu.add_socket(ng, "Helix Offset", "INPUT", "NodeSocketFloat", default=0.18, min_val=0.0, max_val=2.5)
+    gu.add_socket(ng, "Spin Speed", "INPUT", "NodeSocketFloat", default=0.20, min_val=-4.0, max_val=4.0)
     gu.add_socket(ng, "End Taper", "INPUT", "NodeSocketFloat", default=0.45, min_val=0.05, max_val=1.5)
-    gu.add_socket(ng, "Instance Scale", "INPUT", "NodeSocketFloat", default=1.0, min_val=0.05, max_val=4.0)
+    gu.add_socket(ng, "Instance Scale", "INPUT", "NodeSocketFloat", default=0.95, min_val=0.05, max_val=4.0)
     gu.add_socket(ng, "Geometry", "OUTPUT", "NodeSocketGeometry")
 
-    # Spawn Count points
-    pts_line = gu.add_node(ng, "GeometryNodeMeshLine", (-1200, 120), mode="OFFSET", count_mode="TOTAL")
+    pts_line = gu.add_node(ng, "GeometryNodeMeshLine", (-1450, 120), mode="OFFSET", count_mode="TOTAL")
     gu.link(ng, g_in, "Count", pts_line, "Count")
     gu.set_input(pts_line, "Offset", (0.0, 0.0, 0.0))
 
     # u = fract(index / Count + seconds * Speed)
-    idx = gu.add_node(ng, "GeometryNodeInputIndex", (-1200, -140))
-    div = gu.add_node(ng, "ShaderNodeMath", (-1000, -140), operation="DIVIDE")
+    idx = gu.add_node(ng, "GeometryNodeInputIndex", (-1450, -140))
+    div = gu.add_node(ng, "ShaderNodeMath", (-1260, -140), operation="DIVIDE")
     gu.link(ng, idx, "Index", div, 0)
     gu.link(ng, g_in, "Count", div, 1)
 
-    time_n = gu.add_node(ng, "GeometryNodeInputSceneTime", (-1200, -320))
-    t_spd = gu.add_node(ng, "ShaderNodeMath", (-1000, -320), operation="MULTIPLY")
+    time_n = gu.add_node(ng, "GeometryNodeInputSceneTime", (-1450, -320))
+    t_spd = gu.add_node(ng, "ShaderNodeMath", (-1260, -320), operation="MULTIPLY")
     gu.link(ng, time_n, "Seconds", t_spd, 0)
     gu.link(ng, g_in, "Speed", t_spd, 1)
 
-    u_raw = gu.add_node(ng, "ShaderNodeMath", (-820, -220), operation="ADD")
+    u_raw = gu.add_node(ng, "ShaderNodeMath", (-1080, -220), operation="ADD")
     gu.link(ng, div, "Value", u_raw, 0)
     gu.link(ng, t_spd, "Value", u_raw, 1)
 
-    u_frac = gu.add_node(ng, "ShaderNodeMath", (-640, -220), operation="FRACT")
+    u_frac = gu.add_node(ng, "ShaderNodeMath", (-900, -220), operation="FRACT")
     gu.link(ng, u_raw, "Value", u_frac, 0)
 
-    # Sample curve in WORLD space relative to fx object
-    curve_info = gu.add_node(ng, "GeometryNodeObjectInfo", (-820, 320), transform_space="RELATIVE")
+    # Organic pacing warp: u_w = u - (Center Slow / tau) * sin(tau * u)
+    # Slows subtly near the hero center and accelerates smoothly at entry/exit.
+    u_tau = gu.add_node(ng, "ShaderNodeMath", (-720, -380), operation="MULTIPLY")
+    gu.link(ng, u_frac, "Value", u_tau, 0)
+    gu.set_input(u_tau, 1, math.tau)
+    sin_2pi = gu.add_node(ng, "ShaderNodeMath", (-560, -380), operation="SINE")
+    gu.link(ng, u_tau, "Value", sin_2pi, 0)
+    warp_amp = gu.add_node(ng, "ShaderNodeMath", (-720, -520), operation="DIVIDE")
+    gu.link(ng, g_in, "Center Slow", warp_amp, 0)
+    gu.set_input(warp_amp, 1, math.tau)
+    warp_term = gu.add_node(ng, "ShaderNodeMath", (-400, -440), operation="MULTIPLY")
+    gu.link(ng, sin_2pi, "Value", warp_term, 0)
+    gu.link(ng, warp_amp, "Value", warp_term, 1)
+    u_warped = gu.add_node(ng, "ShaderNodeMath", (-240, -360), operation="SUBTRACT")
+    gu.link(ng, u_frac, "Value", u_warped, 0)
+    gu.link(ng, warp_term, "Value", u_warped, 1)
+
+    # Clamp warped u to [0.001, 0.999]
+    u_clamp = gu.add_node(ng, "ShaderNodeMapRange", (-80, -360), clamp=True)
+    gu.set_input(u_clamp, "From Min", 0.0, "VALUE")
+    gu.set_input(u_clamp, "From Max", 1.0, "VALUE")
+    gu.set_input(u_clamp, "To Min", 0.001, "VALUE")
+    gu.set_input(u_clamp, "To Max", 0.999, "VALUE")
+    gu.link(ng, u_warped, "Value", u_clamp, "Value")
+
+    curve_info = gu.add_node(ng, "GeometryNodeObjectInfo", (-720, 320), transform_space="RELATIVE")
     gu.set_input(curve_info, "Object", curve_obj)
 
     sample = gu.add_node(ng, "GeometryNodeSampleCurve", (-440, 200), mode="FACTOR")
     gu.link(ng, curve_info, "Geometry", sample, "Curves")
-    gu.link(ng, u_frac, "Value", sample, "Factor")
+    gu.link(ng, u_clamp, "Result", sample, "Factor")
 
-    set_pos = gu.add_node(ng, "GeometryNodeSetPosition", (-160, 140))
-    gu.link(ng, pts_line, "Mesh", set_pos, "Geometry")
-    gu.link(ng, sample, "Position", set_pos, "Position")
-
-    # Bell-curve scale taper: 0.06 + 0.94 * max(0, sin(pi * u)) ^ (End Taper * 2.0)
-    u_pi = gu.add_node(ng, "ShaderNodeMath", (-440, -160), operation="MULTIPLY")
-    gu.link(ng, u_frac, "Value", u_pi, 0)
-    gu.set_input(u_pi, 1, math.pi)
-    bell = gu.add_node(ng, "ShaderNodeMath", (-260, -160), operation="SINE")
-    gu.link(ng, u_pi, "Value", bell, 0)
-    bell_pos = gu.add_node(ng, "ShaderNodeMath", (-100, -160), operation="MAXIMUM")
-    gu.link(ng, bell, "Value", bell_pos, 0)
-    gu.set_input(bell_pos, 1, 0.0)
-    taper_exp = gu.add_node(ng, "ShaderNodeMath", (-260, -320), operation="MULTIPLY")
-    gu.link(ng, g_in, "End Taper", taper_exp, 0)
-    gu.set_input(taper_exp, 1, 2.0)
-    bell_pow = gu.add_node(ng, "ShaderNodeMath", (80, -200), operation="POWER")
-    gu.link(ng, bell_pos, "Value", bell_pow, 0)
-    gu.link(ng, taper_exp, "Value", bell_pow, 1)
-
-    sc_map = gu.add_node(ng, "ShaderNodeMapRange", (260, -200), clamp=True)
-    gu.set_input(sc_map, "From Min", 0.0, "VALUE")
-    gu.set_input(sc_map, "From Max", 1.0, "VALUE")
-    gu.set_input(sc_map, "To Min", 0.06, "VALUE")
-    gu.set_input(sc_map, "To Max", 1.0, "VALUE")
-    gu.link(ng, bell_pow, "Value", sc_map, "Value")
-
-    sc_final = gu.add_node(ng, "ShaderNodeMath", (440, -200), operation="MULTIPLY")
-    gu.link(ng, sc_map, "Result", sc_final, 0)
-    gu.link(ng, g_in, "Instance Scale", sc_final, 1)
-
-    # Align bottle to curve tangent + progressive corkscrew twist along travel axis
-    align = gu.add_node(ng, "FunctionNodeAlignEulerToVector", (-160, -20), axis="X", pivot_axis="AUTO")
-    gu.link(ng, sample, "Tangent", align, "Vector")
-
-    twist_mul = gu.add_node(ng, "ShaderNodeMath", (-260, -480), operation="MULTIPLY")
-    gu.link(ng, u_frac, "Value", twist_mul, 0)
+    # Helix phase angle = u * tau * Twist Turns + time * Spin Speed * tau
+    twist_mul = gu.add_node(ng, "ShaderNodeMath", (-260, -560), operation="MULTIPLY")
+    gu.link(ng, u_clamp, "Result", twist_mul, 0)
     gu.link(ng, g_in, "Twist Turns", twist_mul, 1)
-    spin_mul = gu.add_node(ng, "ShaderNodeMath", (-260, -620), operation="MULTIPLY")
+    spin_mul = gu.add_node(ng, "ShaderNodeMath", (-260, -700), operation="MULTIPLY")
     gu.link(ng, time_n, "Seconds", spin_mul, 0)
     gu.link(ng, g_in, "Spin Speed", spin_mul, 1)
-    ang_sum = gu.add_node(ng, "ShaderNodeMath", (-80, -540), operation="ADD")
+    ang_sum = gu.add_node(ng, "ShaderNodeMath", (-80, -620), operation="ADD")
     gu.link(ng, twist_mul, "Value", ang_sum, 0)
     gu.link(ng, spin_mul, "Value", ang_sum, 1)
-    ang_rad = gu.add_node(ng, "ShaderNodeMath", (100, -540), operation="MULTIPLY")
+    ang_rad = gu.add_node(ng, "ShaderNodeMath", (100, -620), operation="MULTIPLY")
     gu.link(ng, ang_sum, "Value", ang_rad, 0)
     gu.set_input(ang_rad, 1, math.tau)
 
-    rot_twist = gu.add_node(ng, "FunctionNodeRotateEuler", (260, -20), rotation_type="AXIS_ANGLE", space="LOCAL")
-    gu.link(ng, align, "Rotation", rot_twist, "Rotation")
+    # Bell-curve scale taper: 0.08 + 0.92 * max(0, sin(pi * u))^(End Taper * 2.0)
+    u_pi = gu.add_node(ng, "ShaderNodeMath", (-240, -140), operation="MULTIPLY")
+    gu.link(ng, u_clamp, "Result", u_pi, 0)
+    gu.set_input(u_pi, 1, math.pi)
+    bell = gu.add_node(ng, "ShaderNodeMath", (-80, -140), operation="SINE")
+    gu.link(ng, u_pi, "Value", bell, 0)
+    bell_pos = gu.add_node(ng, "ShaderNodeMath", (80, -140), operation="MAXIMUM")
+    gu.link(ng, bell, "Value", bell_pos, 0)
+    gu.set_input(bell_pos, 1, 0.0)
+    taper_exp = gu.add_node(ng, "ShaderNodeMath", (-80, -260), operation="MULTIPLY")
+    gu.link(ng, g_in, "End Taper", taper_exp, 0)
+    gu.set_input(taper_exp, 1, 2.0)
+    bell_pow = gu.add_node(ng, "ShaderNodeMath", (240, -180), operation="POWER")
+    gu.link(ng, bell_pos, "Value", bell_pow, 0)
+    gu.link(ng, taper_exp, "Value", bell_pow, 1)
+
+    sc_map = gu.add_node(ng, "ShaderNodeMapRange", (420, -180), clamp=True)
+    gu.set_input(sc_map, "From Min", 0.0, "VALUE")
+    gu.set_input(sc_map, "From Max", 1.0, "VALUE")
+    gu.set_input(sc_map, "To Min", 0.08, "VALUE")
+    gu.set_input(sc_map, "To Max", 1.0, "VALUE")
+    gu.link(ng, bell_pow, "Value", sc_map, "Value")
+
+    sc_final = gu.add_node(ng, "ShaderNodeMath", (600, -180), operation="MULTIPLY")
+    gu.link(ng, sc_map, "Result", sc_final, 0)
+    gu.link(ng, g_in, "Instance Scale", sc_final, 1)
+
+    # Sculptural radial helix offset perpendicular to path (scaled by bell so ends stay pinned to curve!)
+    hx_cos = gu.add_node(ng, "ShaderNodeMath", (100, -400), operation="COSINE")
+    gu.link(ng, ang_rad, "Value", hx_cos, 0)
+    hx_sin = gu.add_node(ng, "ShaderNodeMath", (100, -500), operation="SINE")
+    gu.link(ng, ang_rad, "Value", hx_sin, 0)
+    hx_amp = gu.add_node(ng, "ShaderNodeMath", (260, -380), operation="MULTIPLY")
+    gu.link(ng, g_in, "Helix Offset", hx_amp, 0)
+    gu.link(ng, bell_pow, "Value", hx_amp, 1)
+    hx_y = gu.add_node(ng, "ShaderNodeMath", (420, -420), operation="MULTIPLY")
+    gu.link(ng, hx_cos, "Value", hx_y, 0)
+    gu.link(ng, hx_amp, "Value", hx_y, 1)
+    hx_z = gu.add_node(ng, "ShaderNodeMath", (420, -520), operation="MULTIPLY")
+    gu.link(ng, hx_sin, "Value", hx_z, 0)
+    gu.link(ng, hx_amp, "Value", hx_z, 1)
+    hx_comb = gu.add_node(ng, "ShaderNodeCombineXYZ", (580, -460))
+    gu.link(ng, hx_y, "Value", hx_comb, "Y")
+    gu.link(ng, hx_z, "Value", hx_comb, "Z")
+
+    set_pos = gu.add_node(ng, "GeometryNodeSetPosition", (200, 140))
+    gu.link(ng, pts_line, "Mesh", set_pos, "Geometry")
+    gu.link(ng, sample, "Position", set_pos, "Position")
+    gu.link(ng, hx_comb, "Vector", set_pos, "Offset")
+
+    # Align to curve tangent -> lean by Tilt Angle -> corkscrew around travel axis
+    align = gu.add_node(ng, "FunctionNodeAlignEulerToVector", (-140, 20), axis="X", pivot_axis="AUTO")
+    gu.link(ng, sample, "Tangent", align, "Vector")
+
+    rot_tilt = gu.add_node(ng, "FunctionNodeRotateEuler", (80, 20), rotation_type="AXIS_ANGLE", space="LOCAL")
+    gu.link(ng, align, "Rotation", rot_tilt, "Rotation")
+    gu.set_input(rot_tilt, "Axis", (0.0, 1.0, 0.0))
+    gu.link(ng, g_in, "Tilt Angle", rot_tilt, "Angle")
+
+    rot_twist = gu.add_node(ng, "FunctionNodeRotateEuler", (320, 20), rotation_type="AXIS_ANGLE", space="LOCAL")
+    gu.link(ng, rot_tilt, "Rotation", rot_twist, "Rotation")
     gu.set_input(rot_twist, "Axis", (1.0, 0.0, 0.0))
     gu.link(ng, ang_rad, "Value", rot_twist, "Angle")
 
-    # Instance hero product mesh
-    hero_info = gu.add_node(ng, "GeometryNodeObjectInfo", (260, 260), transform_space="ORIGINAL")
+    hero_info = gu.add_node(ng, "GeometryNodeObjectInfo", (380, 280), transform_space="ORIGINAL")
     gu.set_input(hero_info, "Object", hero_obj)
 
-    inst = gu.add_node(ng, "GeometryNodeInstanceOnPoints", (580, 120))
+    inst = gu.add_node(ng, "GeometryNodeInstanceOnPoints", (760, 120))
     gu.link(ng, set_pos, "Geometry", inst, "Points")
     gu.link(ng, hero_info, "Geometry", inst, "Instance")
     gu.link(ng, rot_twist, "Rotation", inst, "Rotation")
@@ -2465,6 +2603,7 @@ def _run_path_stream(context, selected, props):
 
     user_curve = next((o for o in selected if o.type == "CURVE" and not o.name.startswith(gu.FX_PREFIX)), None)
     _remove_fx_for_owner("path_stream", hero.name)
+    gu.restore_hidden_heroes(f"path_stream:{hero.name}")
     col = gu.ensure_collection(context)
     center, _, _, max_dim = au.get_world_bbox_info(hero)
     uid = ownership.new_uid()
@@ -2472,7 +2611,7 @@ def _run_path_stream(context, selected, props):
     if user_curve is not None:
         curve_obj = user_curve
     else:
-        curve_obj = _create_path_stream_curve(context, center, scale=max(0.6, max_dim * 0.55) * props.intensity)
+        curve_obj = _create_path_stream_curve(context, center, scale=max(0.65, max_dim * 0.62) * props.intensity)
         ownership.stamp(curve_obj, uid, system_id="path_stream", role="helper")
         ownership.mark_owned_data(curve_obj.data, uid, system_id="path_stream")
         curve_obj[gu.FX_TAG] = "path_stream"
@@ -2489,14 +2628,19 @@ def _run_path_stream(context, selected, props):
 
     mod = gu.attach_gn_modifier(fx_obj, f"{gu.FX_MOD_PREFIX}PathStream", _build_path_stream_gn(hero, curve_obj), "path_stream")
     gu.set_mod_input(mod, "Count", 14)
-    gu.set_mod_input(mod, "Speed", 0.18)
-    gu.set_mod_input(mod, "Twist Turns", 1.5)
-    gu.set_mod_input(mod, "Spin Speed", 0.25)
+    gu.set_mod_input(mod, "Speed", 0.16)
+    gu.set_mod_input(mod, "Center Slow", 0.28)
+    gu.set_mod_input(mod, "Twist Turns", 1.65)
+    gu.set_mod_input(mod, "Tilt Angle", 1.05)
+    gu.set_mod_input(mod, "Helix Offset", max(0.08, max_dim * 0.14))
+    gu.set_mod_input(mod, "Spin Speed", 0.20)
     gu.set_mod_input(mod, "End Taper", 0.45)
-    gu.set_mod_input(mod, "Instance Scale", max(0.35, min(2.0, props.intensity)))
+    gu.set_mod_input(mod, "Instance Scale", max(0.35, min(2.0, props.intensity * 0.95)))
+
+    gu.hide_hero_for_fx(hero, f"path_stream:{hero.name}")
     if context.scene.frame_end < 150:
         context.scene.frame_end = 150
-    return [fx_obj], f"Created Path Stream flowing from {hero.name}!"
+    return [fx_obj], f"Created Path Stream flowing from {hero.name}! (Original hidden; Trash restores it)"
 
 
 # ---------------------------------------------------------------------------
@@ -2504,99 +2648,149 @@ def _run_path_stream(context, selected, props):
 # ---------------------------------------------------------------------------
 
 def _build_ring_fan_gn(hero_obj, name="SM_GN_RingFan"):
-    ng, g_in, g_out = gu.new_gn_group(name, fx_id="ring_fan")
+    ng, g_in, g_out = gu.new_gn_group(name, fx_id="ring_fan", version=2)
     gu.add_socket(ng, "Geometry", "INPUT", "NodeSocketGeometry")
     gu.add_socket(ng, "Count", "INPUT", "NodeSocketInt", default=8, min_val=2, max_val=36)
-    gu.add_socket(ng, "Radius", "INPUT", "NodeSocketFloat", default=2.4, min_val=0.2, max_val=20.0)
-    gu.add_socket(ng, "Progress", "INPUT", "NodeSocketFloat", default=1.0, min_val=0.0, max_val=1.0)
+    gu.add_socket(ng, "Radius", "INPUT", "NodeSocketFloat", default=2.6, min_val=0.2, max_val=20.0)
+    gu.add_socket(ng, "Progress", "INPUT", "NodeSocketFloat", default=1.0, min_val=-0.2, max_val=1.2)
+    gu.add_socket(ng, "Stagger Lag", "INPUT", "NodeSocketFloat", default=0.30, min_val=0.0, max_val=0.8)
     gu.add_socket(ng, "Spread Angle", "INPUT", "NodeSocketFloat", default=math.tau, min_val=0.2, max_val=math.tau, subtype="ANGLE")
+    gu.add_socket(ng, "Hold Drift", "INPUT", "NodeSocketFloat", default=0.0, min_val=-math.tau, max_val=math.tau, subtype="ANGLE")
     gu.add_socket(ng, "Instance Scale", "INPUT", "NodeSocketFloat", default=1.0, min_val=0.05, max_val=4.0)
     gu.add_socket(ng, "Self Spin", "INPUT", "NodeSocketFloat", default=0.0, min_val=-math.tau, max_val=math.tau, subtype="ANGLE")
     gu.add_socket(ng, "Geometry", "OUTPUT", "NodeSocketGeometry")
 
-    pts_line = gu.add_node(ng, "GeometryNodeMeshLine", (-1100, 120), mode="OFFSET", count_mode="TOTAL")
+    pts_line = gu.add_node(ng, "GeometryNodeMeshLine", (-1320, 120), mode="OFFSET", count_mode="TOTAL")
     gu.link(ng, g_in, "Count", pts_line, "Count")
     gu.set_input(pts_line, "Offset", (0.0, 0.0, 0.0))
 
-    # frac = index / Count
-    idx = gu.add_node(ng, "GeometryNodeInputIndex", (-1100, -140))
-    frac = gu.add_node(ng, "ShaderNodeMath", (-920, -140), operation="DIVIDE")
+    idx = gu.add_node(ng, "GeometryNodeInputIndex", (-1320, -140))
+    frac = gu.add_node(ng, "ShaderNodeMath", (-1140, -140), operation="DIVIDE")
     gu.link(ng, idx, "Index", frac, 0)
     gu.link(ng, g_in, "Count", frac, 1)
 
-    # angle = frac * Spread Angle * Progress + frac * 0.05 * (1 - Progress)  (tiny deck-fan when stacked!)
-    one_minus = gu.add_node(ng, "ShaderNodeMath", (-920, -340), operation="SUBTRACT")
-    gu.set_input(one_minus, 0, 1.0)
-    gu.link(ng, g_in, "Progress", one_minus, 1)
+    # Wave-staggered per-bottle progress: p_i = clamp(Progress * (1 + lag) - (1 - frac) * lag, 0..1.15)
+    # Leading bottles race ahead while trailing bottles cascade cleanly behind!
+    one_plus_lag = gu.add_node(ng, "ShaderNodeMath", (-1140, -340), operation="ADD")
+    gu.set_input(one_plus_lag, 0, 1.0)
+    gu.link(ng, g_in, "Stagger Lag", one_plus_lag, 1)
+    prog_scaled = gu.add_node(ng, "ShaderNodeMath", (-960, -300), operation="MULTIPLY")
+    gu.link(ng, g_in, "Progress", prog_scaled, 0)
+    gu.link(ng, one_plus_lag, "Value", prog_scaled, 1)
 
-    deck_fan = gu.add_node(ng, "ShaderNodeMath", (-720, -340), operation="MULTIPLY")
+    inv_frac = gu.add_node(ng, "ShaderNodeMath", (-1140, -500), operation="SUBTRACT")
+    gu.set_input(inv_frac, 0, 1.0)
+    gu.link(ng, frac, "Value", inv_frac, 1)
+    lag_off = gu.add_node(ng, "ShaderNodeMath", (-960, -480), operation="MULTIPLY")
+    gu.link(ng, inv_frac, "Value", lag_off, 0)
+    gu.link(ng, g_in, "Stagger Lag", lag_off, 1)
+
+    p_raw = gu.add_node(ng, "ShaderNodeMath", (-780, -360), operation="SUBTRACT")
+    gu.link(ng, prog_scaled, "Value", p_raw, 0)
+    gu.link(ng, lag_off, "Value", p_raw, 1)
+
+    # Clamp per-bottle progress cleanly to [0.0, 1.0] so seam bottle never overlaps bottle 0!
+    p_pos = gu.add_node(ng, "ShaderNodeMath", (-600, -360), operation="MAXIMUM")
+    gu.link(ng, p_raw, "Value", p_pos, 0)
+    gu.set_input(p_pos, 1, 0.0)
+    p_i = gu.add_node(ng, "ShaderNodeMath", (-440, -360), operation="MINIMUM")
+    gu.link(ng, p_pos, "Value", p_i, 0)
+    gu.set_input(p_i, 1, 1.0)
+
+    # Tiny card-deck fan when stacked so overlapping caps read clearly at frame 1
+    one_minus_p = gu.add_node(ng, "ShaderNodeMapRange", (-440, -520), clamp=True)
+    gu.set_input(one_minus_p, "From Min", 0.0, "VALUE")
+    gu.set_input(one_minus_p, "From Max", 1.0, "VALUE")
+    gu.set_input(one_minus_p, "To Min", 1.0, "VALUE")
+    gu.set_input(one_minus_p, "To Max", 0.0, "VALUE")
+    gu.link(ng, p_i, "Value", one_minus_p, "Value")
+
+    deck_fan = gu.add_node(ng, "ShaderNodeMath", (-240, -500), operation="MULTIPLY")
     gu.link(ng, frac, "Value", deck_fan, 0)
-    gu.set_input(deck_fan, 1, 0.06)
-    deck_amt = gu.add_node(ng, "ShaderNodeMath", (-540, -340), operation="MULTIPLY")
+    gu.set_input(deck_fan, 1, 0.08)
+    deck_amt = gu.add_node(ng, "ShaderNodeMath", (-80, -500), operation="MULTIPLY")
     gu.link(ng, deck_fan, "Value", deck_amt, 0)
-    gu.link(ng, one_minus, "Value", deck_amt, 1)
+    gu.link(ng, one_minus_p, "Result", deck_amt, 1)
 
-    full_ang = gu.add_node(ng, "ShaderNodeMath", (-720, -140), operation="MULTIPLY")
+    full_ang = gu.add_node(ng, "ShaderNodeMath", (-440, -140), operation="MULTIPLY")
     gu.link(ng, frac, "Value", full_ang, 0)
     gu.link(ng, g_in, "Spread Angle", full_ang, 1)
 
-    swept = gu.add_node(ng, "ShaderNodeMath", (-540, -140), operation="MULTIPLY")
+    swept = gu.add_node(ng, "ShaderNodeMath", (-240, -140), operation="MULTIPLY")
     gu.link(ng, full_ang, "Value", swept, 0)
-    gu.link(ng, g_in, "Progress", swept, 1)
+    gu.link(ng, p_i, "Value", swept, 1)
 
-    angle = gu.add_node(ng, "ShaderNodeMath", (-360, -180), operation="ADD")
-    gu.link(ng, swept, "Value", angle, 0)
+    ang_drift = gu.add_node(ng, "ShaderNodeMath", (-80, -180), operation="ADD")
+    gu.link(ng, swept, "Value", ang_drift, 0)
+    gu.link(ng, g_in, "Hold Drift", ang_drift, 1)
+
+    angle = gu.add_node(ng, "ShaderNodeMath", (80, -220), operation="ADD")
+    gu.link(ng, ang_drift, "Value", angle, 0)
     gu.link(ng, deck_amt, "Value", angle, 1)
 
-    # Position on camera-facing XZ circle: (cos(angle)*Radius, index*0.002, sin(angle)*Radius)
-    cos_a = gu.add_node(ng, "ShaderNodeMath", (-160, 0), operation="COSINE")
+    # Camera-facing XZ circle + depth micro-fan that collapses flush to Y=0 once fanned open
+    cos_a = gu.add_node(ng, "ShaderNodeMath", (220, 40), operation="COSINE")
     gu.link(ng, angle, "Value", cos_a, 0)
-    sin_a = gu.add_node(ng, "ShaderNodeMath", (-160, -160), operation="SINE")
+    sin_a = gu.add_node(ng, "ShaderNodeMath", (220, -120), operation="SINE")
     gu.link(ng, angle, "Value", sin_a, 0)
 
-    px = gu.add_node(ng, "ShaderNodeMath", (20, 0), operation="MULTIPLY")
+    px = gu.add_node(ng, "ShaderNodeMath", (380, 40), operation="MULTIPLY")
     gu.link(ng, cos_a, "Value", px, 0)
     gu.link(ng, g_in, "Radius", px, 1)
 
-    pz = gu.add_node(ng, "ShaderNodeMath", (20, -160), operation="MULTIPLY")
+    pz = gu.add_node(ng, "ShaderNodeMath", (380, -120), operation="MULTIPLY")
     gu.link(ng, sin_a, "Value", pz, 0)
     gu.link(ng, g_in, "Radius", pz, 1)
 
-    # Tiny Y offset avoids z-fighting when stacked at Progress=0
-    py = gu.add_node(ng, "ShaderNodeMath", (20, -320), operation="MULTIPLY")
-    gu.link(ng, idx, "Index", py, 0)
-    gu.set_input(py, 1, 0.0025)
+    py_base = gu.add_node(ng, "ShaderNodeMath", (220, -320), operation="MULTIPLY")
+    gu.link(ng, idx, "Index", py_base, 0)
+    gu.set_input(py_base, 1, 0.012)
+    py = gu.add_node(ng, "ShaderNodeMath", (380, -320), operation="MULTIPLY")
+    gu.link(ng, py_base, "Value", py, 0)
+    gu.link(ng, one_minus_p, "Result", py, 1)
 
-    comb_pos = gu.add_node(ng, "ShaderNodeCombineXYZ", (200, -120))
+    comb_pos = gu.add_node(ng, "ShaderNodeCombineXYZ", (540, -120))
     gu.link(ng, px, "Value", comb_pos, "X")
     gu.link(ng, py, "Value", comb_pos, "Y")
     gu.link(ng, pz, "Value", comb_pos, "Z")
 
-    set_pos = gu.add_node(ng, "GeometryNodeSetPosition", (380, 120))
+    set_pos = gu.add_node(ng, "GeometryNodeSetPosition", (700, 120))
     gu.link(ng, pts_line, "Mesh", set_pos, "Geometry")
     gu.link(ng, comb_pos, "Vector", set_pos, "Position")
 
-    # Tangential orientation around Y (faces front camera -Y cleanly!)
-    ry = gu.add_node(ng, "ShaderNodeMath", (20, -480), operation="MULTIPLY")
+    # Tangential orientation around Y (faces front camera -Y cleanly)
+    ry = gu.add_node(ng, "ShaderNodeMath", (380, -480), operation="MULTIPLY")
     gu.link(ng, angle, "Value", ry, 0)
     gu.set_input(ry, 1, -1.0)
-    comb_rot = gu.add_node(ng, "ShaderNodeCombineXYZ", (200, -480))
+    comb_rot = gu.add_node(ng, "ShaderNodeCombineXYZ", (540, -480))
     gu.link(ng, ry, "Value", comb_rot, "Y")
     gu.link(ng, g_in, "Self Spin", comb_rot, "Z")
 
-    hero_info = gu.add_node(ng, "GeometryNodeObjectInfo", (380, 320), transform_space="ORIGINAL")
+    # Tactile launch scale swell: 0.90 -> 1.0 as each bottle opens from the stack
+    sc_swell = gu.add_node(ng, "ShaderNodeMapRange", (380, -640), clamp=True)
+    gu.set_input(sc_swell, "From Min", 0.0, "VALUE")
+    gu.set_input(sc_swell, "From Max", 0.35, "VALUE")
+    gu.set_input(sc_swell, "To Min", 0.90, "VALUE")
+    gu.set_input(sc_swell, "To Max", 1.0, "VALUE")
+    gu.link(ng, p_i, "Value", sc_swell, "Value")
+    sc_final = gu.add_node(ng, "ShaderNodeMath", (540, -640), operation="MULTIPLY")
+    gu.link(ng, sc_swell, "Result", sc_final, 0)
+    gu.link(ng, g_in, "Instance Scale", sc_final, 1)
+
+    hero_info = gu.add_node(ng, "GeometryNodeObjectInfo", (700, 320), transform_space="ORIGINAL")
     gu.set_input(hero_info, "Object", hero_obj)
 
-    inst = gu.add_node(ng, "GeometryNodeInstanceOnPoints", (600, 120))
+    inst = gu.add_node(ng, "GeometryNodeInstanceOnPoints", (900, 120))
     gu.link(ng, set_pos, "Geometry", inst, "Points")
     gu.link(ng, hero_info, "Geometry", inst, "Instance")
     gu.link(ng, comb_rot, "Vector", inst, "Rotation")
-    gu.link(ng, g_in, "Instance Scale", inst, "Scale")
+    gu.link(ng, sc_final, "Value", inst, "Scale")
     gu.link(ng, inst, "Instances", g_out, "Geometry")
     return ng
 
 
 def _run_ring_fan(context, selected, props):
+    from ..core.physics import engine as phys
     from ..core.scene import ownership
 
     heroes = _resolve_owner_meshes(selected, "ring_fan")
@@ -2605,8 +2799,9 @@ def _run_ring_fan(context, selected, props):
         return [], "Select your product mesh first for Ring Fan."
 
     _remove_fx_for_owner("ring_fan", hero.name)
+    gu.restore_hidden_heroes(f"ring_fan:{hero.name}")
     col = gu.ensure_collection(context)
-    center, size, _, max_dim = au.get_world_bbox_info(hero)
+    center, _, _, max_dim = au.get_world_bbox_info(hero)
     uid = ownership.new_uid()
 
     mesh = bpy.data.meshes.new(f"{gu.FX_PREFIX}RingFanMesh")
@@ -2620,43 +2815,53 @@ def _run_ring_fan(context, selected, props):
 
     mod = gu.attach_gn_modifier(fx_obj, f"{gu.FX_MOD_PREFIX}RingFan", _build_ring_fan_gn(hero), "ring_fan")
     gu.set_mod_input(mod, "Count", 8)
-    gu.set_mod_input(mod, "Radius", max(1.2, max_dim * 1.42) * props.intensity)
+    gu.set_mod_input(mod, "Radius", max(1.5, max_dim * 1.62) * props.intensity)
+    gu.set_mod_input(mod, "Stagger Lag", 0.30)
     gu.set_mod_input(mod, "Spread Angle", math.tau)
     gu.set_mod_input(mod, "Instance Scale", 1.0)
     gu.set_mod_input(mod, "Self Spin", 0.0)
 
-    # Unfurl (fast commercial ease-out) -> Hero Hold -> Fold back into anchor stack
+    # Every-frame physics curve:
+    #   0.00 -> 0.38: cushioned damped spring unfurl (tiny overshoot settle)
+    #   0.38 -> 0.66: clean hero hold with subtle living ring drift
+    #   0.66 -> 1.00: C2 quintic smooth fold back into anchor stack
     base = context.scene.frame_current if props.use_current_frame else context.scene.frame_start
     scaled_dur = mt.duration_frames(props, context.scene, min_frames=4)
     cycle = max(mt.sec_to_frames(5.0, context.scene), scaled_dur * 5)
-    f_open = base + round(cycle * 0.36)
-    f_hold = base + round(cycle * 0.64)
+
+    dp_prog = None
+    dp_drift = None
+    for i in range(cycle + 1):
+        t = i / cycle
+        f = base + i
+        if t < 0.38:
+            p_val = phys.spring(t / 0.38, stiffness=18.0, damping=0.62)
+        elif t < 0.66:
+            p_val = 1.0
+        else:
+            u = min(1.0, (t - 0.66) / 0.34)
+            p_val = 1.0 - (u * u * u * (u * (u * 6.0 - 15.0) + 10.0))
+        drift_val = math.radians(10.0) * math.sin(t * math.pi)
+        dp_prog = gu.keyframe_mod_input(mod, fx_obj, "Progress", p_val, f) or dp_prog
+        dp_drift = gu.keyframe_mod_input(mod, fx_obj, "Hold Drift", drift_val, f) or dp_drift
+
+    for dp in (dp_prog, dp_drift):
+        fc = au.find_fcurve(fx_obj, dp) if dp else None
+        if fc:
+            for kp in fc.keyframe_points:
+                kp.interpolation = "LINEAR"
+            fc.update()
+            if props.auto_loop:
+                m = fc.modifiers.new(type="CYCLES")
+                m.mode_before = "REPEAT"
+                m.mode_after = "REPEAT"
+
+    gu.hide_hero_for_fx(hero, f"ring_fan:{hero.name}")
     f_end = base + cycle
-
-    dp = gu.keyframe_mod_input(mod, fx_obj, "Progress", 0.0, base)
-    gu.keyframe_mod_input(mod, fx_obj, "Progress", 1.0, f_open)
-    gu.keyframe_mod_input(mod, fx_obj, "Progress", 1.0, f_hold)
-    gu.keyframe_mod_input(mod, fx_obj, "Progress", 0.0, f_end)
-
-    fc = au.find_fcurve(fx_obj, dp) if dp else None
-    if fc:
-        for kp in fc.keyframe_points:
-            if abs(kp.co.x - base) < 0.1 or abs(kp.co.x - f_open) < 0.1:
-                kp.interpolation = "EXPO"
-                kp.easing = "EASE_OUT"
-            else:
-                kp.interpolation = "BEZIER"
-                kp.easing = "EASE_IN_OUT"
-        fc.update()
-        if props.auto_loop:
-            m = fc.modifiers.new(type="CYCLES")
-            m.mode_before = "REPEAT"
-            m.mode_after = "REPEAT"
-
     if f_end > context.scene.frame_end:
         context.scene.frame_end = int(f_end)
 
-    return [fx_obj], f"Created Ring Fan array around {hero.name}!"
+    return [fx_obj], f"Created Ring Fan array around {hero.name}! (Original hidden; Trash restores it)"
 
 
 # ---------------------------------------------------------------------------

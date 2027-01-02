@@ -274,6 +274,31 @@ def remove_slideshow(rail_name, context):
     return products
 
 
+def hide_hero_for_fx(hero, fx_key):
+    """Reversibly hide a hero object while a generated FX array showcases its instances."""
+    if hero is None or fx_key is None:
+        return
+    if HIDDEN_TAG not in hero:
+        hero[HIDDEN_TAG] = [fx_key, "0", str(int(hero.hide_viewport)), str(int(hero.hide_render))]
+    hero.hide_viewport = True
+    hero.hide_render = True
+
+
+def restore_hidden_heroes(fx_key):
+    """Restore original hide_viewport / hide_render state for heroes hidden by fx_key."""
+    from ..scene import ownership
+
+    if not fx_key:
+        return 0
+    restored = 0
+    for o in [o for o in bpy.data.objects if HIDDEN_TAG in o and o[HIDDEN_TAG][0] == fx_key and ownership.is_local(o)]:
+        o.hide_viewport = bool(int(o[HIDDEN_TAG][2]))
+        o.hide_render = bool(int(o[HIDDEN_TAG][3]))
+        del o[HIDDEN_TAG]
+        restored += 1
+    return restored
+
+
 def clear_fx_on_object(obj, context=None):
     """Remove SnapMotion FX modifiers and generated helper objects linked to obj (ownership-safe)."""
     from ..scene import ownership
@@ -285,6 +310,10 @@ def clear_fx_on_object(obj, context=None):
     if SLIDE_TAG in obj:
         remove_slideshow(obj[SLIDE_TAG][0], ctx)
         return 1
+    fx_keys_to_restore = set()
+    if obj.get(FX_TAG) in {"path_stream", "ring_fan"}:
+        owner_name = obj.get(FX_OWNER_TAG) or obj.name
+        fx_keys_to_restore.add(f"{obj.get(FX_TAG)}:{owner_name}")
     is_helper = obj.name.startswith(FX_PREFIX) and FX_TAG in obj
     removed = 0
     candidate_ng = set()
@@ -296,12 +325,31 @@ def clear_fx_on_object(obj, context=None):
                 candidate_ng.add(mod.node_group)
             obj.modifiers.remove(mod)
             removed += 1
+    obj_fx_tag = obj.get(FX_TAG)
+    obj_owner_tag = obj.get(FX_OWNER_TAG)
     if FX_TAG in obj:
         del obj[FX_TAG]
 
-    for helper in list(find_related_fx_objects(obj)):
+    to_remove = list(find_related_fx_objects(obj))
+    if is_helper and obj_fx_tag and obj_owner_tag:
+        # Also remove sibling helpers belonging to the same (fx_id, owner) — e.g. PathStream + PathStreamCurve
+        for cand in bpy.data.objects:
+            if (
+                cand != obj
+                and cand not in to_remove
+                and cand.name.startswith(FX_PREFIX)
+                and cand.get(FX_TAG) == obj_fx_tag
+                and cand.get(FX_OWNER_TAG) == obj_owner_tag
+                and ownership.is_local(cand)
+            ):
+                to_remove.append(cand)
+
+    for helper in to_remove:
         if not ownership.is_local(helper):
             continue
+        if helper.get(FX_TAG) in {"path_stream", "ring_fan"}:
+            owner_name = helper.get(FX_OWNER_TAG) or obj.name
+            fx_keys_to_restore.add(f"{helper.get(FX_TAG)}:{owner_name}")
         for mod in list(getattr(helper, "modifiers", ())):
             if mod.type == "NODES" and mod.node_group:
                 candidate_ng.add(mod.node_group)
@@ -315,6 +363,9 @@ def clear_fx_on_object(obj, context=None):
             candidate_data.add(obj.data)
         bpy.data.objects.remove(obj, do_unlink=True)
         removed += 1
+
+    for fk in fx_keys_to_restore:
+        restore_hidden_heroes(fk)
 
     for db in candidate_data:
         if isinstance(db, bpy.types.Mesh) and db.name in bpy.data.meshes:

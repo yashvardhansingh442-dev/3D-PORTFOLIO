@@ -42,7 +42,7 @@ PRESET_CONTROLS = {
     "projector": ("intensity",),
     "ice_off": ("duration", "intensity"),
     "the_tornado": ("duration", "intensity"),
-    "mesh_gen": ("duration", "intensity"),
+    "mesh_gen": ("duration", "intensity", "direction"),
     "ripples": ("intensity",),
     "easy_grid": ("intensity",),
     "quick_twist": ("intensity",),
