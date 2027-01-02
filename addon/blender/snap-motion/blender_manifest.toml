@@ -1,0 +1,20 @@
+schema_version = "1.0.0"
+
+id = "snap_motion"
+version = "3.6.0"
+name = "SnapMotion"
+tagline = "Curated 50-preset procedural motion toolkit: Effects, In/Out, Loops, Paths & Camera"
+maintainer = "SnapMotion Contributors"
+type = "add-on"
+
+website = "https://github.com/snapmotion/snap_motion"
+
+tags = ["Animation", "Object", "Camera"]
+
+blender_version_min = "4.2.0"
+
+license = [
+  "SPDX:GPL-3.0-or-later",
+]
+
+[permissions]
