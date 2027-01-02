@@ -13,7 +13,7 @@
 ## 01 · Portfolio Dossier
 
 ```text
-CASE FILE // 2026                                          INDEX 01–04
+CASE FILE // 2026                                          INDEX 01–05
 ──────────────────────────────────────────────────────────────────────
 ARTIST      Yash Vardhan Singh (AVU)
 DISCIPLINE  3D Visualization · Procedural Shading · Python (bpy) Lab
@@ -60,8 +60,8 @@ A mechanical engineering student's 3D lab: finished product renders and planetar
 | `01` | [**redbull-drink**](projects/redbull-drink/) | Refractive ice, anisotropic metal, condensation | `3840 × 2160` · Cycles | Complete |
 | `02` | [**exo-planet**](projects/exo-planet/) | Procedural world · Layered Noise, Layer Weight rim, 250 mm framing | `2160 × 3840` · Cycles | Complete |
 | `03` | [**droplet-generator**](projects/droplet-generator/) | Collision-aware procedural water &amp; rain trails | Blender `5.2` Add-on | In progress |
-| `04` | [**smart-studio-lighting**](addon/blender/studio_lighting/) | One-click scene-aware studio lighting rig &amp; HDRI | Blender `3.6+` Extension | Complete |
-| `05` | [**snap-motion**](addon/blender/snap-motion/) | Procedural motion presets for products and cameras | Blender Add-on | Complete |
+| `04` | [**smart-studio-lighting**](addon/blender/studio_lighting/) | One-click scene-aware studio lighting rig &amp; HDRI | Blender `3.6+` Add-on / `4.2+` Ext. | Complete |
+| `05` | [**snap-motion**](addon/blender/snap-motion/) | 52 procedural motion &amp; real-physics presets | Blender `4.2+` Add-on | Complete |
 
 ---
 
@@ -98,7 +98,7 @@ A mechanical engineering student's 3D lab: finished product renders and planetar
 
 ### 03.2 · Smart Studio Lighting (`v1.0.1`)
 
-[**Smart Studio Lighting**](addon/blender/studio_lighting/) is a one-click Blender add-on/extension (`3.6+`, GPL-3.0-or-later) that reads your scene's scale, proportions, camera angle, and materials, then builds a calibrated studio light rig, world environment, and color management setup automatically.
+[**Smart Studio Lighting**](addon/blender/studio_lighting/) is a one-click Blender add-on/extension (`3.6+` legacy add-on / `4.2+` extension, GPL-3.0-or-later) that reads your scene's scale, proportions, camera angle, and materials, then builds a calibrated studio light rig, world environment, and color management setup automatically.
 
 #### Core Capabilities
 
@@ -126,9 +126,9 @@ A mechanical engineering student's 3D lab: finished product renders and planetar
 
 ---
 
-### 03.3 · Snap Motion (`v3.6.0`)
+### 03.3 · Snap Motion (`v2.0.1`)
 
-[**SnapMotion**](addon/blender/snap-motion/) is a Blender sidebar toolkit with 52 procedural motion presets for product visuals, motion graphics, and camera work without manual keyframing.
+[**SnapMotion**](addon/blender/snap-motion/) is a Blender sidebar toolkit (`4.2+` through `5.2 LTS`, GPL-3.0-or-later) with 52 live procedural motion and real-physics presets for product visuals, motion graphics, and camera work without manual keyframing.
 
 | Tab | Presets | Examples |
 |---|---|---|
