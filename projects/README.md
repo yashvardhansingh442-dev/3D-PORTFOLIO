@@ -88,7 +88,7 @@ Eroded iron-oxide strata, salt-ice ridges, a `1.004×` cloud shell, and a Vorono
 
 <a href="droplet-generator/"><img src="../docs/images/plate-03-dew.svg" alt="Plate 03 — Generative Condensation Study"></a>
 
-> **Medium:** `bpy` Generative Instrument (`v1.4.1`) &nbsp;·&nbsp; **Status:** `In Studio` &nbsp;·&nbsp; [**Open Plate 03 Study →**](droplet-generator/)
+> **Medium:** `bpy` Generative Instrument (`v1.4.8`) &nbsp;·&nbsp; **Status:** `In Studio` &nbsp;·&nbsp; [**Open Plate 03 Study →**](droplet-generator/)
 
 Translating physical condensation into a reusable sculptural brush—area-weighted triangle sampling, spatial collision avoidance, micro-mist scatter, and gravity-driven flow trails that wipe cold haze clean.
 
