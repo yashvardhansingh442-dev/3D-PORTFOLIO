@@ -203,7 +203,7 @@ Bug reports, ideas and pull requests are welcome.
 
 Open an issue with:
 - Blender version, operating system and render engine
-- Droplet Generator version (1.4.1)
+- Droplet Generator version (1.4.8)
 - Steps to reproduce, the **Seed**, and the settings used (a screenshot of the panel works)
 - The target mesh type and approximate size, if relevant
 - A render or screenshot of the problem
