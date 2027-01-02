@@ -1,5 +1,57 @@
 # Changelog — SnapMotion
 
+## 2.0.1
+- Path Stream: seamless loop (`Slots Per Loop` + `Loop Frames` replace `Speed`), correct alignment on any path, `Center Slow` now slows the centre, path-relative `Helix Offset`, proportional sizing for small products, path kept on re-apply, thick curves work as products.
+- Physics: floor friction spin direction fixed, drop squash peaks are keyed, gravity now changes drop duration.
+
+## 2.0.1 (UI Audit Remediation & Hardening)
+- **Live Procedural Motion Mode (`core/animation/live_procedural.py`, `properties/`, `ui/timing_panel.py`):** Added debounced (`0.08s`) `Live` toggle (`live_procedural`, default ON) so tweaking any timing, direction, easing, or physics slider automatically regenerates the active motion in place while preserving its exact start frame—making classic & Pro presets behave procedurally alongside the Geometry Nodes FX. Safely skips during `Add on Top`, cancels pending timers on `unregister()`, and preserves `Auto-Play` state.
+- **Physics Core Audit fixes (`core/physics/`):**
+  - `rigid_body.py:solve_rigid_kick`: Added `half_height` support plane (eliminates COM floor sinking), true body-frame rotational contact impulse $\Delta\omega = I^{-1}(r \times (J_n + J_t))$ removing the hardcoded `0.25` lever arm, resting-contact threshold (`v_rest = 5*g*dt`) to kill micro-bounce jitter, linear contact-time backtracking, and `max_omega` sanity clamp.
+  - `materials.py:estimate_mass`: Switched objects > 1 m to a thin-shell volume model (3 cm wall) so 5 m furniture isn't 50+ tonnes, and lowered `min_mass` from `50 g` to `1 g`.
+  - `integrators.py:harmonic_oscillator`: Widened critical-damping tolerance from `1e-4` to `1e-3` to prevent `1/(r2-r1)` cancellation.
+  - `engine.py`: Fixed `settle_window(start=1.0)` divide-by-zero, unified default `start=0.72`, removed `ring()` phase discontinuity and raised damping factor, lowered `bounce_timeline()` default `contact` from `0.07` to `0.015`, smoothed `bounce()` air/hit boundary transitions, and documented abstract `stiffness`.
+  - `feels.py`: Exported `get_feel()` returning full SI material dict (density, friction, drag).
+  - `rigid_body.py`: Damped pendulum period $T_d = T_0/\sqrt{1-\zeta^2}$; `solve_ballistic_drop` preserves `sz_air` on contact entry; `solve_squash_jump` removes redundant `norm_scale` cancellation and derives physical phase durations.
+  - `presets/exits.py`: Wired `floor_z` and `half_height` in `kick_away`.
+  - Added RK4 bisection contact root-finding (`_bisect_contact_rk4`) and drag-aware reference impact velocity in `solve_ballistic_drop` (M5), attractor capture clamping (M10), 2nd-order fixed-point drag corrector in `verlet_step` (L5), and safe viewport playback pause before `bake_rigs`, `retime`, `reverse_motion`, and `toggle_loop`.
+- **Crash prevention (`ui/main_panel.py`, `presets/__init__.py`):** Guarded `by_id.get()` for missing preset IDs and empty categories; centralized FX modifier display label normalization (`_fx_display_label`); returned `()` for unknown categories instead of falling back silently to `MAGIC_15`.
+- **Unified metadata gating (`presets/__init__.py`, `ui/timing_panel.py`, `ui/physics_panel.py`):** Added shared `resolve_timing_controls()` and `get_physics_controls()` helpers plus `CLASSIC_PHYSICS_CONTROLS` so classic physics presets (`swing_in`, `pendulum`, `impact_shake`, `squash_jump`, `kick_away`) and Pro motions (`prd_drop_settle`, `pos_mag_attract`, `pos_mag_repulse`) accurately enable/disable `Material Presets`, `physics_material`, `World Physics` (`gravity`, `air_drag`, `friction`), `Spring`, `Bounce Settings`, `Loop Motion`, and `Reverse`.
+- **Safe preset management (`operators/preset_management.py`, `core/presets/preset_store.py`):** Added confirmation dialog (`invoke_confirm`) on `snap_motion.delete_preset`, rejected blank names on `save_preset`, included `st_size` in the `list_presets()` cache signature, and guarded empty `bpy.utils.user_resource("CONFIG")` paths in `get_preset_dir()` / `list_presets()` (caught by Blender 5.2 LTS headless testing).
+- **Property labels & UI consistency (`properties/`, `ui/main_panel.py`):** Aligned `auto_loop` label (`Auto-Loop`), `loop` label (`Loop Motion`), generalized `reverse` tooltip, and disabled `Re-apply` button when `Add on Top` (`stack_layer`) is enabled to match `poll()`.
+- **Registration hardening (`__init__.py`, `properties/__init__.py`, `operators/__init__.py`, `ui/__init__.py`):** Added partial-registration rollback and idempotent `unregister()`.
+
+## 2.0.0
+- Re-numbered as **SnapMotion 2.0.0** (consolidates the `3.x` history below, including Ring Fan 3.9.0 rebuild and Ripple Floor 3.8.1 fixes).
+- **Path Stream v3 (rebuilt from `motion-path.webm` reference):**
+  - Replaced wiggly S-curve with a sleek diagonal arched ribbon (bottom-left → top-right) sized tightly so 13 overlapping instances read as a continuous sculpted ribbon.
+  - Replaced stubby `sin(pi·u)` bell taper with a smooth-tip Tukey plateau (`0.0` at both ends with tip culling and a broad full-scale hero center).
+  - Locked corkscrew tumble directly to curve factor `u` (`Twist Turns = 1.25`, `Twist Start = -0.35`, `Tilt Angle = 0.26`, `Spin Speed = 0.0`, `Helix Offset = 0.0`) with flip-free `pivot_axis='Y'` tangent alignment so every bottle glides seamlessly through the previous bottle's exact pose.
+  - Added full multi-part product support (children, caps, labels, text), rename-safe live `OBJECT_INFO` re-selection, and `ownership.is_local()` cleanup.
+- **Hardcore Real Physics Engine (`core/physics/`):**
+  - Added `integrators.py` (classic RK4 with sub-stepping, symplectic Velocity Verlet, semi-implicit Euler, exact 3-regime analytical damped harmonic oscillator, Gauss AGM complete elliptic integral $K(k)$).
+  - Added `materials.py` (8 SI physical material presets with real density, restitution, damping ratio, Coulomb friction & drag coefficient + solid-cuboid mass and inertia tensor estimators).
+  - Added `rigid_body.py` (nonlinear large-angle pendulum with exact AGM elliptic period, Newtonian ballistic drop with quadratic air drag & volume-preserving contact squash, squash jump with drag & spring recovery, 3D Euler rigid-body tumble with unit-quaternion RK4 & Coulomb floor bounce, Plummer-softened inverse-square attractor/repulsor ODE, and inertia-tensor modal vibration frequencies).
+  - Added World Physics controls (`gravity`, `air_drag`, `friction`, `physics_material`) and wired real ODE solvers into `Swing In`, `Swing` (Pendulum), `Impact Shake`, `Squash Jump`, `Tumble Out` (`kick_away`), `Drop & Bounce`, `Pull to Center`, and `Magnetic Repulsion`.
+  - Fixed all 10 code review findings (version/metadata alignment, Ring Fan `is_local()`/validation/rename-safety, native `AXIS_ANGLE` + camera lens Action tagging in bake, layered Action slot deduplication in retime/reverse/loop, static rotation edit preservation in `layers.py`, `clear_all_sm_motion` cleanup, `gn_utils.py` consistency, Ripple Floor rename deduplication, dead check & unused imports).
+- Ripple Floor fixes:
+  - Re-apply now uses `gu.clear_fx_on_object()` with `ownership.is_local()` so orphaned meshes and node groups are cleaned up.
+  - Set positive `min_val=0.001` on `Wavelength`, `Period`, and `Reach` sockets to avoid divide-by-zero / degenerate smoothstep at `0.0`.
+  - Lowered Wave Height cap from `0.1` to `0.078` wavelengths (2nd-order Stokes flat-trough limit, $ka \le 0.5$).
+  - Wavelength heuristic now uses the largest middle dimension across all parts (floored at `0.08 * footprint`) so thin straps/wires don't collapse spacing.
+  - Re-selecting a ripple surface reads live `OBJECT_INFO` references first so renamed product parts are not dropped.
+- Ring Fan fix:
+  - Collect Ring Fan Actions from removed helper objects in `clear_fx_on_object()` (guarded by `ownership.is_local()`) so deleting a child part does not orphan the Action.
+
+## 3.9.0
+- Ring Fan rebuilt from a frame-by-frame reference: 7 copies unroll from one stack, the ring sweeps and decelerates, then mirrors back (5.28 s loop at default Duration). Radius follows product height and widens if neighbours would touch.
+- Multi-part products (all children of the product root, including text) are copied as one unit. Object scale and rotation are now respected.
+- Modifier inputs: removed Stagger Lag and Hold Drift; added Start Angle and Closed Scale. Duration now scales the loop length. Re-apply rings made with older versions.
+
+## 3.8.1
+- Ripple Floor rewritten: rings follow the product's top-down outline (all parts and child meshes), finer spacing, 1/sqrt(r) decay, calm contact line, sharper crests, 1.43 s loop, sand-water material.
+- Modifier inputs are now Wave Height, Wavelength, Period and Reach.
+
 ## [3.8.0] — 2027-01-02 (Build Reveal v2 Upgrade)
 ### Improved
 - **Build Reveal (`mesh_gen` v2 — `Effects → Reshape the Mesh`):**

@@ -1,9 +1,9 @@
 schema_version = "1.0.0"
 
 id = "snap_motion"
-version = "3.8.0"
+version = "2.0.1"
 name = "SnapMotion"
-tagline = "Curated 50-preset procedural motion toolkit: Effects, In/Out, Loops, Paths & Camera"
+tagline = "52-preset live procedural motion & real-physics toolkit: Effects, In/Out, Loops, Paths & Camera"
 maintainer = "SnapMotion Contributors"
 type = "add-on"
 

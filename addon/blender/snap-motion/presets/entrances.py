@@ -167,13 +167,26 @@ def _apply_flip_in(target, start, dur, props, ctx_data):
 
 
 def _apply_swing_in(target, start, dur, props, ctx_data):
-    """Released from an angle, swings down and settles like a damped pendulum."""
+    """Released from an angle, swings down under true nonlinear damped pendulum ODE."""
     _, rot, scale, _ = au.get_rest_state(target)
     swing = math.radians(65.0 * min(1.5, props.intensity))
     length = max(8, dur)
-    for i in range(length + 1):
-        t = i / length
-        angle = rot.x - swing * (1.0 - physics.spring(t, 18.0, 0.22))
+    gravity = float(getattr(props, "gravity", 9.81))
+    damping_ratio = min(0.85, max(0.08, float(getattr(props, "damping", 0.22))))
+    arm_len = max(0.2, au.get_effective_size(target) * 0.5)
+    pend_samples, _ = physics.solve_pendulum(
+        theta0=-swing,
+        omega0=0.0,
+        length=arm_len,
+        gravity=gravity,
+        damping_ratio=damping_ratio,
+        duration=max(1.2, 2.2 * math.sqrt(arm_len / max(0.1, gravity)) * 1.4),
+        steps=length,
+        substeps=8,
+    )
+    for i, (t, theta, _) in enumerate(pend_samples):
+        # Smooth C2 tail settle guarantees exact rest angle at final key
+        angle = rot.x + theta * physics.settle_window(t, start=0.72)
         grow = 0.15 + 0.85 * physics.spring(min(1.0, t * 2.5), 10.0, 0.95)
         au.insert_key(target, "rotation_euler", Euler((angle, rot.y, rot.z), "XYZ"), start + i)
         au.insert_key(target, "scale", au.scale_vec(scale, (grow,) * 3), start + i)

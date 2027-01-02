@@ -3,12 +3,12 @@
 import bpy
 from bpy.props import StringProperty
 
-from ..core.physics import FEELS
+from ..core.physics import FEELS, get_material_props
 from ..core.presets import preset_store as ps
 
 
 class SNAPMOTION_OT_physics_feel(bpy.types.Operator):
-    """Set spring and bounce controls to a tuned material feel"""
+    """Set spring, bounce, friction & drag controls to a real SI material preset"""
 
     bl_idname = "snap_motion.physics_feel"
     bl_label = "Physics Feel"
@@ -20,7 +20,14 @@ class SNAPMOTION_OT_physics_feel(bpy.types.Operator):
         if self.feel not in FEELS:
             return {"CANCELLED"}
         p = context.scene.snap_motion
-        _, p.stiffness, p.damping, p.bounce, p.bounces = FEELS[self.feel]
+        mat = get_material_props(self.feel)
+        p.stiffness = mat["stiffness"]
+        p.damping = mat["damping"]
+        p.bounce = mat["restitution"]
+        p.bounces = mat["bounces"]
+        p.friction = mat["friction"]
+        p.air_drag = mat["drag_coeff"]
+        p.physics_material = self.feel
         return {"FINISHED"}
 
 

@@ -1,6 +1,5 @@
 """Core animation utilities compatible with Blender 4.2 through 5.2+."""
 
-import math
 import json
 import bpy
 from mathutils import Vector, Matrix, Euler, Quaternion
@@ -430,6 +429,13 @@ def clear_all_sm_motion(obj, context):
     if rigs_to_remove:
         for rig in rigs_to_remove:
             unwrap_and_remove_rig(rig, context)
+        # Also clean any SM_ constraints or SM-owned camera lens action on obj itself
+        for con in list(getattr(obj, "constraints", ())):
+            if con.name.startswith("SM_"):
+                obj.constraints.remove(con)
+        if obj.type == "CAMERA" and getattr(obj, "data", None) and getattr(obj.data, "animation_data", None):
+            if obj.data.animation_data.action:
+                ownership.detach_and_keep_or_remove_action(obj.data, legacy_sm=True)
         return True
 
     if has_user_animation(obj):
@@ -451,9 +457,6 @@ def clear_all_sm_motion(obj, context):
         if PRESET_TAG in obj:
             del obj[PRESET_TAG]
         return True
-
-    if res == "USER_OWNED":
-        clear_object_animation(obj)
 
     for con in list(getattr(obj, "constraints", ())):
         if con.name.startswith("SM_"):

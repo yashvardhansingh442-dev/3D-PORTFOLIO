@@ -1,35 +1,18 @@
-"""Timing & Feel sub-panel (FIX #1: PRO56 exposes Direction & Ease contextually!)."""
+"""Timing & Feel sub-panel (shared normalized metadata helper)."""
 
 import bpy
 
 from ..presets import (
-    get_category_controls,
     get_preset,
     get_preset_category,
-    get_preset_controls,
     pro_library as pl,
+    resolve_timing_controls,
 )
 
 
 def _resolve_timing_controls(props):
-    """Return (available_controls, active_controls) accurately for both classic AND Pro presets."""
-    if props.category == "PRO56":
-        cat_controls = {"duration", "intensity", "direction", "easing"}
-        meta = pl.get_motion(props.last_preset_id)
-        if meta is not None:
-            active = {"duration", "intensity"} | (set(meta["controls"]) & {"direction", "easing"})
-            return cat_controls, active
-        return cat_controls, cat_controls
-
-    cat_controls = get_category_controls(props.category)
-    active_controls = cat_controls
-    if props.last_preset_id:
-        meta = pl.get_motion(props.last_preset_id)
-        if meta is not None:
-            active_controls = {"duration", "intensity"} | (set(meta["controls"]) & {"direction", "easing"})
-        elif get_preset_category(props.last_preset_id) == props.category:
-            active_controls = set(get_preset_controls(props.last_preset_id))
-    return cat_controls, active_controls
+    """Return (available_controls, active_controls) via the shared presets helper."""
+    return resolve_timing_controls(props.category, props.last_preset_id)
 
 
 class SNAPMOTION_PT_timing(bpy.types.Panel):
@@ -79,6 +62,7 @@ class SNAPMOTION_PT_timing(bpy.types.Panel):
         toggles = col.row(align=True)
         toggles.prop(props, "use_current_frame", text="Start at Playhead", toggle=True)
         toggles.prop(props, "auto_play", text="Auto-Play", toggle=True)
+        toggles.prop(props, "live_procedural", text="Live", icon="FILE_REFRESH", toggle=True)
 
         if props.category != "CAMERA":
             toggles2 = col.row(align=True)

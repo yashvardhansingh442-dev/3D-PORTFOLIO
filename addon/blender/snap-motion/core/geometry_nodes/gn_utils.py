@@ -1,7 +1,6 @@
 """Reusable Geometry Nodes & Procedural Material builders (Blender 4.2 - 5.2+)."""
 
 import bpy
-from mathutils import Vector
 
 from ..scene import compatibility as compat
 
@@ -181,7 +180,6 @@ def _obj_references_owner(candidate, owner):
                         return True
             for item in mod.node_group.interface.items_tree:
                 if getattr(item, "item_type", None) == "SOCKET" and item.in_out == "INPUT" and item.socket_type == "NodeSocketObject":
-                    from ..scene import compatibility as compat
                     val = compat.get_mod_input(mod, item.name)
                     if val == owner:
                         return True
@@ -259,8 +257,12 @@ def remove_gear(gear_name):
 def remove_slideshow(rail_name, context):
     """Delete one slideshow rail, put its products back and return them in their original order."""
     from ..animation import anim_utils as au
-    members = sorted((o for o in bpy.data.objects if SLIDE_TAG in o and o[SLIDE_TAG][0] == rail_name),
-                     key=lambda o: int(o[SLIDE_TAG][1]))
+    from ..scene import ownership
+
+    members = sorted(
+        (o for o in bpy.data.objects if SLIDE_TAG in o and o[SLIDE_TAG][0] == rail_name and ownership.is_local(o)),
+        key=lambda o: int(o[SLIDE_TAG][1]),
+    )
     products = []
     for o in members:
         index = int(o[SLIDE_TAG][1])
@@ -311,6 +313,15 @@ def clear_fx_on_object(obj, context=None):
         remove_slideshow(obj[SLIDE_TAG][0], ctx)
         return 1
     fx_keys_to_restore = set()
+    # Ring Fan helpers carry their own Action; remember it so it does not linger
+    ring_actions = {
+        o.animation_data.action
+        for o in bpy.data.objects
+        if o.get(FX_TAG) == "ring_fan"
+        and o.get(FX_OWNER_TAG) == (obj.get(FX_OWNER_TAG) or obj.name)
+        and o.animation_data
+        and o.animation_data.action
+    }
     if obj.get(FX_TAG) in {"path_stream", "ring_fan"}:
         owner_name = obj.get(FX_OWNER_TAG) or obj.name
         fx_keys_to_restore.add(f"{obj.get(FX_TAG)}:{owner_name}")
@@ -350,6 +361,8 @@ def clear_fx_on_object(obj, context=None):
         if helper.get(FX_TAG) in {"path_stream", "ring_fan"}:
             owner_name = helper.get(FX_OWNER_TAG) or obj.name
             fx_keys_to_restore.add(f"{helper.get(FX_TAG)}:{owner_name}")
+            if helper.get(FX_TAG) == "ring_fan" and helper.animation_data and helper.animation_data.action:
+                ring_actions.add(helper.animation_data.action)
         for mod in list(getattr(helper, "modifiers", ())):
             if mod.type == "NODES" and mod.node_group:
                 candidate_ng.add(mod.node_group)
@@ -377,6 +390,9 @@ def clear_fx_on_object(obj, context=None):
     for ng in candidate_ng:
         if ng.name in bpy.data.node_groups:
             ownership.safe_remove_datablock(bpy.data.node_groups, ng, required_tag=ownership.GN_ID_TAG)
+    for act in ring_actions:
+        if act.name in bpy.data.actions:
+            ownership.safe_remove_datablock(bpy.data.actions, act)
     invalidate_fx_cache()
     return removed
 
@@ -461,8 +477,8 @@ def get_ripple_material():
     mat, is_new = _get_or_create_mat("SM_Mat_RippleClay")
     if is_new:
         bsdf = _get_bsdf(mat)
-        _set_bsdf(bsdf, "Base Color", (0.85, 0.83, 0.76, 1.0))
-        _set_bsdf(bsdf, "Roughness", 0.55)
+        _set_bsdf(bsdf, "Base Color", (0.38, 0.31, 0.22, 1.0))
+        _set_bsdf(bsdf, "Roughness", 0.32)
     return mat
 
 

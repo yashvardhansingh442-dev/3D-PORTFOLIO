@@ -123,19 +123,31 @@ def _static_edit_delta(layer, rest):
 
     # Per-channel protection: only fold static edits on channels that have zero F-curves
     keyed_paths = {fc.data_path for fc in fcs}
-    if {"location", "rotation_euler", "rotation_quaternion", "scale"} & keyed_paths == {"location", "rotation_euler", "scale"}:
+    has_loc_key = "location" in keyed_paths
+    has_rot_key = bool({"rotation_euler", "rotation_quaternion", "rotation_axis_angle"} & keyed_paths)
+    has_scale_key = "scale" in keyed_paths
+    if has_loc_key and has_rot_key and has_scale_key:
         return None
     loc_d = Vector((0.0, 0.0, 0.0))
-    if "location" not in keyed_paths:
+    if not has_loc_key:
         loc_d = layer.location - rest.to_translation()
+    rot_mat = _I.copy()
+    has_rot = False
+    if not has_rot_key:
+        rest_q = rest.to_quaternion()
+        cur_q = layer.matrix_basis.to_quaternion()
+        rot_d = rest_q.inverted() @ cur_q
+        if abs(rot_d.angle) > 1e-5:
+            rot_mat = rot_d.to_matrix().to_4x4()
+            has_rot = True
     scale_d = Vector((1.0, 1.0, 1.0))
-    if "scale" not in keyed_paths:
+    if not has_scale_key:
         scale_d = layer.scale.copy()
     has_loc = loc_d.length > 1e-5
     has_scale = max(abs(scale_d[i] - 1.0) for i in range(3)) > 1e-5
-    if not (has_loc or has_scale):
+    if not (has_loc or has_rot or has_scale):
         return None
-    d = Matrix.Translation(loc_d) @ Matrix.Diagonal((scale_d.x, scale_d.y, scale_d.z, 1.0))
+    d = Matrix.Translation(loc_d) @ rot_mat @ Matrix.Diagonal((scale_d.x, scale_d.y, scale_d.z, 1.0))
     return d
 
 

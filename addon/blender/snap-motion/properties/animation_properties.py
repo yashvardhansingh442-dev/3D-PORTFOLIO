@@ -2,8 +2,10 @@
 
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty
 
+from ..core.animation.live_procedural import schedule_live_update
+
 CATEGORY_ITEMS = [
-    ("MAGIC", "Effects", "15 procedural effects & studio setups", "SHADERFX", 0),
+    ("MAGIC", "Effects", "17 procedural effects & studio setups", "SHADERFX", 0),
     ("PRO56", "Pro (Legacy)", "Legacy category redirect", "ACTION", 7),
     ("ENTRANCE", "In / Out", "7 entrances & 3 exits", "IMPORT", 1),
     ("EXIT", "Out (Legacy)", "Legacy category redirect", "EXPORT", 2),
@@ -48,6 +50,7 @@ class AnimationPropertiesMixin:
         min=4,
         max=600,
         subtype="TIME",
+        update=schedule_live_update,
     )
     intensity: FloatProperty(
         name="Intensity",
@@ -57,18 +60,21 @@ class AnimationPropertiesMixin:
         max=3.0,
         soft_max=2.0,
         precision=2,
+        update=schedule_live_update,
     )
     easing: EnumProperty(
         name="Easing",
         description="Motion curve easing style",
         items=EASING_ITEMS,
         default="SMOOTH",
+        update=schedule_live_update,
     )
     direction: EnumProperty(
         name="Direction",
         description="Primary travel, flip, or spin direction",
         items=DIRECTION_ITEMS,
         default="RIGHT",
+        update=schedule_live_update,
     )
     use_current_frame: BoolProperty(
         name="Start at Playhead",
@@ -86,12 +92,17 @@ class AnimationPropertiesMixin:
         default=False,
     )
     auto_loop: BoolProperty(
-        name="Repeat",
+        name="Auto-Loop",
         description="Automatically add Cycles modifier to looping presets",
         default=True,
     )
     auto_play: BoolProperty(
         name="Auto-Play",
         description="Jump to start and immediately play viewport preview after one-click generation",
+        default=True,
+    )
+    live_procedural: BoolProperty(
+        name="Live Update",
+        description="Automatically update the active motion in place as you tweak sliders (procedural workflow)",
         default=True,
     )

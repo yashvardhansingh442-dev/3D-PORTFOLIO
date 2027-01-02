@@ -17,8 +17,12 @@ class SNAPMOTION_OT_save_preset(bpy.types.Operator):
 
     def execute(self, context):
         props = context.scene.snap_motion
+        raw_name = (self.name or props.preset_name_input or "").strip()
+        if not raw_name:
+            self.report({"WARNING"}, "Enter a preset name before saving.")
+            return {"CANCELLED"}
         path = ps.save_preset(
-            self.name or props.preset_name_input,
+            raw_name,
             props,
             SM_PRESET_KEYS,
             category=props.pro_category,
@@ -64,6 +68,9 @@ class SNAPMOTION_OT_delete_preset(bpy.types.Operator):
     bl_label = "Delete Preset"
 
     name: StringProperty(name="Name")
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_confirm(self, event)
 
     def execute(self, context):
         ok, msg = ps.delete_preset(self.name, addon_folder="snap_motion")

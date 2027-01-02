@@ -24,8 +24,18 @@ classes = (SnapMotionSettings,)
 
 
 def register():
-    for cls in classes:
-        bpy.utils.register_class(cls)
+    registered = []
+    try:
+        for cls in classes:
+            bpy.utils.register_class(cls)
+            registered.append(cls)
+    except Exception:
+        for cls in reversed(registered):
+            try:
+                bpy.utils.unregister_class(cls)
+            except Exception:
+                pass
+        raise
     bpy.types.Scene.snap_motion = bpy.props.PointerProperty(type=SnapMotionSettings)
 
 
@@ -33,7 +43,10 @@ def unregister():
     if hasattr(bpy.types.Scene, "snap_motion"):
         del bpy.types.Scene.snap_motion
     for cls in reversed(classes):
-        bpy.utils.unregister_class(cls)
+        try:
+            bpy.utils.unregister_class(cls)
+        except Exception:
+            pass
 
 
 __all__ = [

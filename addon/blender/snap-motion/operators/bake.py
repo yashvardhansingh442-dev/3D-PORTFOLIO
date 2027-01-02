@@ -35,6 +35,7 @@ class SNAPMOTION_OT_bake_rigs(bpy.types.Operator):
 
         f_start_i = int(round(f_start))
         f_end_i = int(round(f_end))
+        # Ensure clean Undo & predictable frame state before sampling
         orig_frame = context.scene.frame_current
 
         # Preflight BEFORE any datablock mutation (zero side-effects on cancelled bake!)
@@ -61,6 +62,14 @@ class SNAPMOTION_OT_bake_rigs(bpy.types.Operator):
                             )
                             return {"CANCELLED"}
                 p = p.parent
+
+        # Pause active viewport playback cleanly before mutating/sampling frames
+        screen = getattr(context, "screen", None)
+        if screen is not None and getattr(screen, "is_animation_playing", False):
+            try:
+                bpy.ops.screen.animation_cancel(restore_frame=False)
+            except Exception:
+                pass
 
         # Preflight passed — protect pre-existing user Actions now
         orig_actions = {}
@@ -100,6 +109,21 @@ class SNAPMOTION_OT_bake_rigs(bpy.types.Operator):
                     obj.keyframe_insert(data_path="location", frame=f)
                     obj.keyframe_insert(data_path="rotation_quaternion", frame=f)
                     obj.keyframe_insert(data_path="scale", frame=f)
+            elif prev_mode == "AXIS_ANGLE":
+                # Preserve AXIS_ANGLE natively with sign continuity
+                prev_q = None
+                for f, mat in samples[obj.name]:
+                    context.scene.frame_set(f)
+                    obj.matrix_world = mat
+                    q = obj.matrix_basis.to_quaternion()
+                    if prev_q is not None and q.dot(prev_q) < 0.0:
+                        q = -q
+                    prev_q = q.copy()
+                    axis, angle = q.to_axis_angle()
+                    obj.rotation_axis_angle = (angle, axis.x, axis.y, axis.z)
+                    obj.keyframe_insert(data_path="location", frame=f)
+                    obj.keyframe_insert(data_path="rotation_axis_angle", frame=f)
+                    obj.keyframe_insert(data_path="scale", frame=f)
             else:
                 au.ensure_euler_mode(obj)
                 prev = None
@@ -121,6 +145,8 @@ class SNAPMOTION_OT_bake_rigs(bpy.types.Operator):
                 for f, lens_val in lens_samples[obj.name]:
                     obj.data.lens = lens_val
                     obj.data.keyframe_insert(data_path="lens", frame=f)
+                au.set_all_curves_interpolation(obj.data, "BEZIER", "AUTO")
+                ownership.record_action_ownership(obj.data, legacy_sm=True)
 
             au.set_all_curves_interpolation(obj, "BEZIER", "AUTO")
             ownership.record_action_ownership(obj, legacy_sm=True)

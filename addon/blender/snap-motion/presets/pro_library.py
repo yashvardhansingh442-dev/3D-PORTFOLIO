@@ -16,8 +16,7 @@ where `cfg` is a plain dict or PropertyGroup exposing motion parameters.
 import math
 import random
 
-import bpy
-from mathutils import Euler, Matrix, Vector
+from mathutils import Euler, Vector
 
 from ..core import compat, physics
 
@@ -227,26 +226,67 @@ def _m06_floating_entrance(obj, f0, f1, cfg, ctx):
 
 
 def _m07_magnetic_attraction(obj, f0, f1, cfg, ctx):
+    """Inverse-square Plummer-softened magnetic attraction integrated via RK4."""
     loc, _, _ = _base_pose(ctx)
     center = ctx.get("group_center", loc + Vector((0, 0, 0)))
     delta = loc - center
     if delta.length < 1e-3:
         delta = _dir_vec(cfg) * _dist(ctx, 1.8)
-    start = loc + delta.normalized() * _dist(ctx, 2.5)
-    # Inverse-acceleration pull: slow drift far out, brisk snap into target!
-    _sample_steps(f0, f1, 20, lambda t, f: _key(obj, "location", start.lerp(loc, t ** 2.6), f))
+    offset = delta.normalized() * _dist(ctx, 2.5)
+    r0_len = max(1e-4, offset.length)
+    # Exact Keplerian radial collapse mu = (pi^2 * r0^3) / (8 * t_fall^2)
+    t_fall = max(0.55, 0.92 / max(0.5, float(_g(cfg, "intensity", 1.0)) ** 0.5))
+    mu = (math.pi ** 2 * r0_len ** 3) / (8.0 * t_fall * t_fall)
+    samples = physics.solve_attractor(
+        r0=(offset.x, offset.y, offset.z),
+        v0=(0.0, 0.0, 0.0),
+        mu=mu,
+        softening=max(0.15, r0_len * 0.16),
+        drag=float(_g(cfg, "air_drag", 0.15)) * 0.8,
+        total_time=1.0,
+        steps=max(16, int(f1 - f0)),
+        substeps=8,
+    )
+    # Stop smoothly on first arrival near origin (no elastic shoot-through)
+    arrived = False
+    for t, pos, _ in samples:
+        p = Vector(pos)
+        if not arrived and p.dot(offset) <= 0.0:
+            arrived = True
+        if arrived:
+            p = Vector((0.0, 0.0, 0.0))
+        else:
+            blend = 1.0 - physics.settle_window(t, start=0.86)
+            p = p.lerp(Vector((0.0, 0.0, 0.0)), blend)
+        _key(obj, "location", loc + p, f0 + round(t * (f1 - f0)))
     _apply_easing(obj, f0, f1, "LINEAR", {"location"})
 
 
 def _m08_magnetic_repulsion(obj, f0, f1, cfg, ctx):
+    """Inverse-square Plummer-softened magnetic repulsion integrated via RK4."""
     loc, _, _ = _base_pose(ctx)
     center = ctx.get("group_center", loc - _dir_vec(cfg))
     delta = loc - center
     if delta.length < 1e-3:
         delta = _dir_vec(cfg)
-    end = loc + delta.normalized() * _dist(ctx, 2.8)
-    # Rapid initial impulse tapering as field weakens (1 - (1 - t)^2.8)
-    _sample_steps(f0, f1, 20, lambda t, f: _key(obj, "location", loc.lerp(end, 1.0 - (1.0 - t) ** 2.8), f))
+    d_norm = delta.normalized()
+    dist = _dist(ctx, 2.8)
+    r0 = d_norm * max(0.15, dist * 0.18)
+    mu = -max(1.0, dist ** 2 * 3.0 * float(_g(cfg, "intensity", 1.0)))
+    samples = physics.solve_attractor(
+        r0=(r0.x, r0.y, r0.z),
+        v0=(0.0, 0.0, 0.0),
+        mu=mu,
+        softening=max(0.12, dist * 0.12),
+        drag=float(_g(cfg, "air_drag", 0.15)) * 1.2,
+        total_time=1.0,
+        steps=max(16, int(f1 - f0)),
+        substeps=8,
+    )
+    max_r = max(1e-5, (Vector(samples[-1][1]) - r0).length)
+    for t, pos, _ in samples:
+        disp = (Vector(pos) - r0) * (dist / max_r)
+        _key(obj, "location", loc + disp, f0 + round(t * (f1 - f0)))
     _apply_easing(obj, f0, f1, "LINEAR", {"location"})
 
 
@@ -716,20 +756,34 @@ def _m41_cinematic_product_rotation(obj, f0, f1, cfg, ctx):
 
 
 def _m42_product_drop_settle(obj, f0, f1, cfg, ctx):
+    """Newtonian ballistic drop with quadratic air drag, restitution & volume-preserving squash."""
     loc, _, sc = _base_pose(ctx)
     drop = _dist(ctx, 2.5)
-    squash = min(0.3, 0.18 * float(_g(cfg, "intensity", 1.0)))
-    timeline = physics.bounce_timeline(float(_g(cfg, "bounce", 0.45)), int(_g(cfg, "bounces", 3)))
+    # Fall time scales with 1/sqrt(g); the chosen duration is the Earth-gravity duration
+    gravity = max(0.1, float(_g(cfg, "gravity", 9.81)))
+    f1 = f0 + max(2, round((f1 - f0) * math.sqrt(9.81 / gravity)))
+    sz_ref = max(0.1, float(ctx.get("obj_size", 1.0)))
+    squash = min(0.32, 0.18 * float(_g(cfg, "intensity", 1.0)))
     foot = float(ctx.get("foot", 0.0))
-
-    def _s(t, f):
-        h, sz = physics.bounce(t, timeline, squash)
-        xy = sz ** -0.5
-        # lower the pivot as the object squashes so its base stays on the floor
-        _key(obj, "location", loc + Vector((0.0, 0.0, drop * h - foot * (1.0 - sz))), f)
+    mass = physics.estimate_mass((sz_ref, sz_ref, sz_ref), _g(cfg, "physics_material", "SNAPPY"))
+    area = max(0.01, sz_ref * sz_ref * 0.75)
+    steps = max(24, int(f1 - f0))
+    samples, _ = physics.solve_ballistic_drop(
+        height=drop,
+        restitution=float(_g(cfg, "bounce", 0.45)),
+        max_bounces=int(_g(cfg, "bounces", 3)),
+        gravity=float(_g(cfg, "gravity", 9.81)),
+        drag_coeff=float(_g(cfg, "air_drag", 0.15)),
+        mass=mass,
+        area=area,
+        squash_max=squash,
+        samples=steps,
+    )
+    for t, z_val, _, sz in samples:
+        xy = sz ** -0.5  # exact volume preservation J = xy * xy * sz = 1
+        f = f0 + round(t * (f1 - f0))
+        _key(obj, "location", loc + Vector((0.0, 0.0, z_val - foot * (1.0 - sz))), f)
         _key(obj, "scale", _mul_vec(sc, (xy, xy, sz)), f)
-
-    _sample_steps(f0, f1, 28, _s)
     _apply_easing(obj, f0, f1, "LINEAR", {"location", "scale"})
 
 

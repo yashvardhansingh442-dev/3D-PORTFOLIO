@@ -97,12 +97,24 @@ PRESET_CONTROLS = {
 }
 
 
+# Audited physics control usage for classic presets wired to core/physics.
+CLASSIC_PHYSICS_CONTROLS = {
+    "swing_in": ("gravity", "damping"),
+    "pendulum": ("gravity",),
+    "impact_shake": ("damping",),
+    "squash_jump": ("gravity", "air_drag", "stiffness", "damping", "physics_material"),
+    "kick_away": ("gravity", "air_drag", "friction", "bounce", "physics_material"),
+}
+
+
 def get_presets_for_category(cat_id):
     mapped = _LEGACY_CAT_MAP.get(cat_id, cat_id)
-    return CATEGORY_PRESETS.get(mapped, curated_50.MAGIC_15)
+    return CATEGORY_PRESETS.get(mapped, ())
 
 
 def get_preset(preset_id):
+    if not preset_id:
+        return None
     return ALL_PRESETS.get(preset_id) or _LEGACY_CLASSIC.get(preset_id)
 
 
@@ -125,16 +137,53 @@ def get_preset_category(preset_id):
 
 
 def get_preset_controls(preset_id):
-    """Return tuple of controls ('duration', 'intensity', 'direction', 'easing') used by preset_id."""
+    """Return tuple of timing controls ('duration', 'intensity', 'direction', 'easing') used by preset_id."""
+    if not preset_id:
+        return ("duration", "intensity")
     meta = curated_50.CURATED_BY_ID.get(preset_id)
     if meta and meta.get("kind") == "pro":
         return tuple(c for c in meta.get("controls", ()) if c in {"duration", "intensity", "direction", "easing"}) or ("duration", "intensity")
+    pro_meta = pro_library.get_motion(preset_id)
+    if pro_meta is not None:
+        return tuple(c for c in pro_meta.get("controls", ()) if c in {"duration", "intensity", "direction", "easing"}) or ("duration", "intensity")
     return PRESET_CONTROLS.get(preset_id, ("duration", "intensity"))
+
+
+def get_physics_controls(preset_id):
+    """Return (used_controls_set, is_pro_motion, supports_loop) for any classic or Pro preset."""
+    if not preset_id:
+        return set(), False, False
+    pro_meta = pro_library.get_motion(preset_id)
+    if pro_meta is not None:
+        used = set(pro_meta.get("controls", ()))
+        # Wire real world-physics controls for Pro motions that consume them
+        if preset_id == "prd_drop_settle":
+            used |= {"gravity", "air_drag", "physics_material"}
+        elif preset_id in {"pos_mag_attract", "pos_mag_repulse"}:
+            used |= {"air_drag"}
+        return used, True, bool(pro_meta.get("supports_loop", False))
+    classic_phys = set(CLASSIC_PHYSICS_CONTROLS.get(preset_id, ()))
+    return classic_phys, False, False
+
+
+def resolve_timing_controls(category, last_preset_id):
+    """Shared normalized helper returning (available_controls, active_controls) for Timing panel."""
+    mapped = _LEGACY_CAT_MAP.get(category, category)
+    cat_controls = get_category_controls(mapped)
+    active_controls = set(cat_controls)
+    if last_preset_id:
+        pro_meta = pro_library.get_motion(last_preset_id)
+        if pro_meta is not None:
+            active_controls = set(get_preset_controls(last_preset_id))
+        elif get_preset(last_preset_id) is not None and get_preset_category(last_preset_id) == mapped:
+            active_controls = set(get_preset_controls(last_preset_id))
+    return cat_controls, active_controls
 
 
 def get_category_controls(cat_id):
     """Return set of controls used by at least one preset in cat_id."""
+    mapped = _LEGACY_CAT_MAP.get(cat_id, cat_id)
     used = {"duration", "intensity"}
-    for p in get_presets_for_category(cat_id):
+    for p in get_presets_for_category(mapped):
         used.update(get_preset_controls(p["id"]))
     return used

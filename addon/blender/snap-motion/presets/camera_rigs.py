@@ -1,7 +1,6 @@
 """Pure Camera motion presets for instant commercial shots."""
 
 import math
-import bpy
 from mathutils import Vector, Euler
 from ..core import anim_utils as au
 

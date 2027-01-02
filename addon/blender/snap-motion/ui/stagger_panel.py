@@ -27,7 +27,7 @@ class SNAPMOTION_PT_stagger(bpy.types.Panel):
         else:
             scol.prop(props, "stagger_frames", text="Delay (f)")
         scol.prop(props, "stagger_order", text="Order")
-        if props.stagger_order == "RANDOM" or (props.category == "MAGIC" and props.last_preset_id == "auto_animate"):
+        if props.stagger_order == "RANDOM":
             scol.prop(props, "random_seed", text="Seed")
 
 

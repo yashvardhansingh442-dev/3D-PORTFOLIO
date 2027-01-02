@@ -24,7 +24,13 @@ SECTIONS = {
 }
 
 # Modifier names are internal ("SM_FX_IceOff"); show the button name instead.
-FX_LABELS = {k.replace("_", ""): v for k, v in DISPLAY_NAMES.items()}
+FX_LABELS = {k.replace("_", "").lower(): v for k, v in DISPLAY_NAMES.items()}
+
+
+def _fx_display_label(mod_name):
+    raw = mod_name.replace(gu.FX_MOD_PREFIX, "")
+    base = raw.split(".", 1)[0]
+    return FX_LABELS.get(base.lower(), base)
 
 
 class SNAPMOTION_PT_main(bpy.types.Panel):
@@ -71,22 +77,28 @@ class SNAPMOTION_PT_main(bpy.types.Panel):
 
         # ---- Preset Grid, grouped by what the buttons do ----
         presets = get_presets_for_category(props.category)
-        by_id = {p["id"]: p for p in presets}
-        for title, ids in SECTIONS.get(props.category, ((None, tuple(by_id)),)):
-            box = layout.box()
-            if title:
-                box.label(text=title)
-            grid = box.grid_flow(row_major=True, columns=2, even_columns=True, even_rows=True, align=True)
-            for preset_id in ids:
-                p = by_id[preset_id]
-                cell = grid.row(align=True)
-                cell.scale_y = 1.4
-                if p.get("kind") == "pro":
-                    op = cell.operator("snap_motion.apply_pro_motion", text=p["name"], icon=p["icon"])
-                    op.motion_id = p["id"]
-                else:
-                    op = cell.operator("snap_motion.apply_preset", text=p["name"], icon=p["icon"])
-                    op.preset_id = p["id"]
+        by_id = {p["id"]: p for p in presets if isinstance(p, dict) and "id" in p}
+        sections = SECTIONS.get(props.category, ((None, tuple(by_id)),))
+        if not by_id:
+            layout.label(text="No presets available for this category", icon="INFO")
+        else:
+            for title, ids in sections:
+                valid_items = [by_id[pid] for pid in ids if pid in by_id]
+                if not valid_items:
+                    continue
+                box = layout.box()
+                if title:
+                    box.label(text=title)
+                grid = box.grid_flow(row_major=True, columns=2, even_columns=True, even_rows=True, align=True)
+                for p in valid_items:
+                    cell = grid.row(align=True)
+                    cell.scale_y = 1.4
+                    if p.get("kind") == "pro":
+                        op = cell.operator("snap_motion.apply_pro_motion", text=p.get("name", p["id"]), icon=p.get("icon", "ACTION"))
+                        op.motion_id = p["id"]
+                    else:
+                        op = cell.operator("snap_motion.apply_preset", text=p.get("name", p["id"]), icon=p.get("icon", "ACTION"))
+                        op.preset_id = p["id"]
 
         # ---- Live Magic FX Sliders (cached lookup avoids full-scene scan per redraw) ----
         active_obj = context.active_object
@@ -102,8 +114,7 @@ class SNAPMOTION_PT_main(bpy.types.Panel):
             fx_box.label(text="Effect Settings", icon="PREFERENCES")
             for mod, items in fx_targets:
                 col = fx_box.column(align=True)
-                raw = mod.name.replace(gu.FX_MOD_PREFIX, "")
-                col.label(text=FX_LABELS.get(raw.split(".")[0].lower(), raw), icon="MODIFIER")
+                col.label(text=_fx_display_label(mod.name), icon="MODIFIER")
                 for sock_name, ident, sock_type, sock_obj in items:
                     if sock_obj is not None:
                         col.prop(sock_obj, "value", text=sock_name)
@@ -114,7 +125,9 @@ class SNAPMOTION_PT_main(bpy.types.Panel):
         if props.last_preset_id:
             row = layout.row()
             row.scale_y = 1.5
-            row.operator("snap_motion.reapply", text=f"Re-apply {props.last_preset_name}", icon="FILE_REFRESH")
+            row.enabled = not props.stack_layer
+            label_name = props.last_preset_name or props.last_preset_id
+            row.operator("snap_motion.reapply", text=f"Re-apply {label_name}", icon="FILE_REFRESH")
 
 
 classes = (SNAPMOTION_PT_main,)

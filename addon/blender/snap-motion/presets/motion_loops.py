@@ -48,17 +48,35 @@ def _apply_turntable(target, start, dur, props, ctx_data):
 
 
 def _apply_pendulum(target, start, dur, props, ctx_data):
-    """Real pendulum: fastest through the centre, hangs at the ends."""
+    """True nonlinear large-angle pendulum ODE with exact AGM elliptic period."""
+    from ..core import physics
+
     _, rot, _, _ = au.get_rest_state(target)
-    amp = math.radians(22.0 * props.intensity)
+    amp = min(math.radians(115.0), math.radians(32.0 * props.intensity))
     axis = 0 if props.direction in {"UP", "DOWN", "FRONT", "BACK"} else 1
-
-    def pose(t):
+    period = max(20, dur * 2)
+    gravity = float(getattr(props, "gravity", 9.81))
+    samples, _ = physics.solve_pendulum(
+        theta0=amp,
+        omega0=0.0,
+        length=max(0.25, au.get_effective_size(target) * 0.5),
+        gravity=gravity,
+        damping_ratio=0.0,
+        duration=None,  # exact AGM nonlinear period for seamless loop
+        steps=period,
+        substeps=8,
+    )
+    # Shift phase by 1/4 period so loop starts smoothly at zero angle with max velocity
+    quarter = len(samples) // 4
+    thetas = [s[1] for s in samples[:-1]]
+    n = len(thetas)
+    for i in range(n + 1):
         angle = list(rot)
-        angle[axis] += amp * math.sin(t * math.tau)
-        return (Euler(angle, "XYZ"),)
-
-    _bake_loop(target, start, max(20, dur * 2), props, ("rotation_euler",), pose)
+        angle[axis] += thetas[(i + quarter) % n]
+        au.insert_key(target, "rotation_euler", Euler(angle, "XYZ"), start + i)
+    au.set_all_curves_interpolation(target, "LINEAR", "AUTO", {"rotation_euler"}, preserve_custom_handles=False)
+    if props.auto_loop:
+        au.add_cycles_modifier(target, "REPEAT", {"rotation_euler"})
 
 
 def _apply_heartbeat(target, start, dur, props, ctx_data):

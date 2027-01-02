@@ -14,13 +14,19 @@ def _bake(target, start, length, paths, pose):
 
 
 def _apply_impact_shake(target, start, dur, props, ctx_data):
+    """Damped impulse vibration using principal inertia-ratio modal frequencies."""
     loc, rot, _, _ = au.get_rest_state(target)
-    amp = au.get_effective_size(target) * 0.18 * props.intensity
+    raw = ctx_data.get("raw_object", target)
+    _, size_w, _, max_dim = au.get_hierarchy_world_bbox_info(raw)
+    amp = max(max_dim, 0.5) * 0.18 * props.intensity
     tilt = math.radians(8.0 * props.intensity)
+    damp = max(0.08, min(1.5, float(getattr(props, "damping", 0.25))))
+    fx, fy, fz = physics.inertia_modal_frequencies((size_w.x, size_w.y, size_w.z), base_freq=5.2)
 
     def pose(t):
-        # different frequencies per axis so the hit does not read as one line
-        x, y, z = (physics.ring(t, f, 0.2) for f in (5.0, 6.5, 4.0))
+        x = physics.ring(t, fx, damp)
+        y = physics.ring(t, fy, damp * 1.1)
+        z = physics.ring(t, fz, damp * 0.9)
         return (loc + Vector((x * amp, y * amp * 0.4, z * amp * 0.5)),
                 Euler((rot.x + y * tilt * 0.6, rot.y - x * tilt, rot.z), "XYZ"))
 
@@ -28,35 +34,33 @@ def _apply_impact_shake(target, start, dur, props, ctx_data):
 
 
 def _apply_squash_jump(target, start, dur, props, ctx_data):
-    """Crouch, ballistic flight, squash landing, spring recovery."""
+    """Ballistic jump with gravity, quadratic air drag, impact squash & exact spring recovery."""
     loc, _, scale, _ = au.get_rest_state(target)
-    height = au.get_effective_size(target) * 1.45 * props.intensity
-    sq = min(0.3, 0.2 * props.intensity)
+    raw = ctx_data["raw_object"]
+    _, size_w, _, max_dim = au.get_hierarchy_world_bbox_info(raw)
+    height = max(max_dim, 0.5) * 1.45 * props.intensity
+    sq = min(0.32, 0.2 * props.intensity)
     ctx_data["context"].view_layer.update()
-    obj = ctx_data["raw_object"]
-    foot = au.get_foot_offset(obj)
-
-    def pose(t):
-        h = 0.0
-        if t < 0.2:      # anticipation crouch
-            sz = 1.0 - sq * math.sin(t / 0.2 * math.pi / 2) ** 2
-        elif t < 0.28:   # push off
-            u = (t - 0.2) / 0.08
-            sz = 1.0 - sq + sq * 1.7 * u * u
-        elif t < 0.72:   # flight: constant gravity
-            u = (t - 0.28) / 0.44
-            h = 4.0 * u * (1.0 - u)
-            sz = 1.0 + sq * 0.7 * (1.0 - 2.0 * u) ** 2
-        elif t < 0.8:    # impact
-            u = (t - 0.72) / 0.08
-            sz = 1.0 + sq * 0.7 - sq * 1.7 * math.sin(u * math.pi / 2)
-        else:            # elastic recovery
-            sz = 1.0 - sq * (1.0 - physics.spring((t - 0.8) / 0.2, 14.0, 0.35))
-        wide = sz ** -0.5
-        return (loc + Vector((0.0, 0.0, h * height - foot * (1.0 - sz))),
-                au.scale_vec(scale, (wide, wide, sz)))
-
-    _bake(target, start, max(16, dur), ("location", "scale"), pose)
+    foot = au.get_foot_offset(raw)
+    mass = physics.estimate_mass((size_w.x, size_w.y, size_w.z), getattr(props, "physics_material", "SNAPPY"))
+    area = max(0.01, size_w.x * size_w.y * 0.75)
+    length = max(16, dur)
+    samples = physics.solve_squash_jump(
+        height=height,
+        crouch=sq,
+        gravity=float(getattr(props, "gravity", 9.81)),
+        drag_coeff=float(getattr(props, "air_drag", 0.15)),
+        mass=mass,
+        area=area,
+        stiffness=float(getattr(props, "stiffness", 14.0)),
+        damping=float(getattr(props, "damping", 0.35)),
+        samples=length,
+    )
+    for i, (_, z_val, sz) in enumerate(samples):
+        wide = sz ** -0.5  # exact volume preservation J = wide * wide * sz = 1
+        au.insert_key(target, "location", loc + Vector((0.0, 0.0, z_val - foot * (1.0 - sz))), start + i)
+        au.insert_key(target, "scale", au.scale_vec(scale, (wide, wide, sz)), start + i)
+    au.set_all_curves_interpolation(target, "LINEAR", "AUTO", {"location", "scale"}, preserve_custom_handles=False)
 
 
 def _apply_double_bounce(target, start, dur, props, ctx_data):

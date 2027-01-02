@@ -20,7 +20,12 @@ def get_preset_dir(addon_folder="snap_motion", override_dir=None):
         os.makedirs(override_dir, exist_ok=True)
         return override_dir
     base = bpy.utils.user_resource("CONFIG", path=os.path.join(addon_folder, "presets"), create=True)
-    os.makedirs(base, exist_ok=True)
+    if not base:
+        return ""
+    try:
+        os.makedirs(base, exist_ok=True)
+    except OSError:
+        return ""
     return base
 
 
@@ -97,9 +102,15 @@ def load_preset(name, props, addon_folder="snap_motion", override_dir=None):
 
 def list_presets(addon_folder="snap_motion", override_dir=None):
     folder = get_preset_dir(addon_folder, override_dir)
+    if not folder:
+        return []
     try:
         entries = sorted(fn for fn in os.listdir(folder) if fn.endswith(".json"))
-        sig = tuple((fn, os.stat(os.path.join(folder, fn)).st_mtime_ns) for fn in entries)
+        sig = tuple(
+            (fn, st.st_mtime_ns, st.st_size)
+            for fn in entries
+            for st in (os.stat(os.path.join(folder, fn)),)
+        )
     except OSError:
         return []
     cached = _LIST_CACHE.get(folder)

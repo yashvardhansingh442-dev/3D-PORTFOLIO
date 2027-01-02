@@ -21,6 +21,13 @@ class SNAPMOTION_OT_retime(bpy.types.Operator):
             self.report({"WARNING"}, "Select animated object(s) first.")
             return {"CANCELLED"}
 
+        screen = getattr(context, "screen", None)
+        if screen is not None and getattr(screen, "is_animation_playing", False):
+            try:
+                bpy.ops.screen.animation_cancel(restore_frame=False)
+            except Exception:
+                pass
+
         count = 0
         user_touched = []
         seen_actions = set()
@@ -34,7 +41,9 @@ class SNAPMOTION_OT_retime(bpy.types.Operator):
                 for anim_id in au.get_anim_targets(target):
                     ad = getattr(anim_id, "animation_data", None)
                     act = ad.action if ad else None
-                    key = (act.name, getattr(getattr(act, "library", None), "filepath", "")) if act else None
+                    slot = getattr(ad, "action_slot", None) if ad else None
+                    slot_id = getattr(slot, "identifier", "") if slot else ""
+                    key = (act.name, getattr(getattr(act, "library", None), "filepath", ""), slot_id) if act else None
                     if act is None or key in seen_actions:
                         continue
                     seen_actions.add(key)
